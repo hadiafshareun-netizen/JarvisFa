@@ -14,8 +14,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -27,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -44,34 +49,47 @@ class MainActivity : ComponentActivity() {
 }
 
 private fun statusText(s: Status) = when (s) {
-    Status.OFF -> "خاموش"; Status.LOADING -> "در حال بارگذاری مدل..."
-    Status.LISTENING -> "گوش می‌دهم… بگو «جارویس»"; Status.AWAKE -> "بفرمایید"
-    Status.SPEAKING -> "در حال صحبت"; Status.ERROR -> "خطا"
+    Status.OFF -> "خاموش"
+    Status.LOADING -> "در حال بارگذاری مدل..."
+    Status.LISTENING -> "گوش می‌دهم… بگو «مرد آهنی»"
+    Status.AWAKE -> "بفرمایید"
+    Status.THINKING -> "در حال فکر کردن…"
+    Status.SPEAKING -> "در حال صحبت"
+    Status.ERROR -> "خطا"
 }
 
 @Composable
 fun Home() {
     val ctx = LocalContext.current
+    val src = remember { MutableInteractionSource() }
     val status by JarvisState.status.collectAsState()
     val log by JarvisState.log.collectAsState()
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
     val color = when (status) {
         Status.AWAKE -> Color(0xFFFFB300); Status.SPEAKING -> Color(0xFF69F0AE)
-        Status.ERROR -> Color(0xFFFF5252); Status.OFF -> Color(0xFF546E7A); else -> Color(0xFF00E5FF)
+        Status.THINKING -> Color(0xFFB388FF); Status.ERROR -> Color(0xFFFF5252)
+        Status.OFF -> Color(0xFF546E7A); else -> Color(0xFF00E5FF)
     }
     val t = rememberInfiniteTransition(label = "o")
     val pulse by t.animateFloat(0.92f, 1.08f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "p")
     val spin by t.animateFloat(0f, 360f, infiniteRepeatable(tween(6000, easing = LinearEasing)), label = "s")
 
+    var key by remember { mutableStateOf(Prefs.key(ctx)) }
+    var model by remember { mutableStateOf(Prefs.model(ctx)) }
+    var online by remember { mutableStateOf(Prefs.online(ctx)) }
+    var saved by remember { mutableStateOf("") }
+
     Column(
         Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF02060C), Color(0xFF0A1622))))
-            .padding(24.dp).statusBarsPadding(),
+            .statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Spacer(Modifier.height(24.dp))
         Text("J.A.R.V.I.S", fontSize = 28.sp, color = color, letterSpacing = 6.sp)
-        Spacer(Modifier.height(40.dp))
-        Canvas(Modifier.size(260.dp)) {
+        Spacer(Modifier.height(28.dp))
+        Canvas(Modifier.size(260.dp).clickable(interactionSource = src, indication = null) {
+            if (JarvisState.status.value != Status.OFF) JarvisState.wakeRequest = true
+        }) {
             val c = center; val r = size.minDimension / 2
             drawCircle(Brush.radialGradient(listOf(color.copy(alpha = .9f), color.copy(alpha = .05f)), c, r * pulse), r * .6f * pulse, c)
             drawCircle(color, r * .62f * pulse, c, style = Stroke(3f))
@@ -81,16 +99,19 @@ fun Home() {
                     Offset(c.x - rr, c.y - rr), Size(rr * 2, rr * 2), style = Stroke(4f))
             }
         }
-        Spacer(Modifier.height(32.dp))
+        Spacer(Modifier.height(20.dp))
         Text(statusText(status), color = Color.White, fontSize = 18.sp)
         Spacer(Modifier.height(8.dp))
-        Text(log, color = Color(0xFF90A4AE), fontSize = 14.sp, textAlign = TextAlign.Center, maxLines = 4)
-        Spacer(Modifier.weight(1f))
+        Text(log, color = Color(0xFF90A4AE), fontSize = 14.sp, textAlign = TextAlign.Center, maxLines = 5)
+        Spacer(Modifier.height(6.dp))
+        Text("گوی وسط را لمس کنی هم بیدار می‌شود", color = Color(0xFF546E7A), fontSize = 12.sp)
+        Spacer(Modifier.height(20.dp))
 
         val on = status != Status.OFF
         Button(
             onClick = {
-                perm.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS))
+                perm.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS,
+                    Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_EXTERNAL_STORAGE))
                 val i = Intent(ctx, JarvisService::class.java)
                 if (on) ctx.stopService(i) else ctx.startForegroundService(i)
             },
@@ -98,8 +119,46 @@ fun Home() {
             colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = Color.Black)
         ) { Text(if (on) "خاموش کردن" else "فعال کردن", fontSize = 18.sp) }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(16.dp))
+        Column(
+            Modifier.fillMaxWidth().background(Color(0xFF0E1A26), RoundedCornerShape(14.dp)).padding(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("هوش مصنوعی آنلاین (Gemini)", color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Switch(checked = online, onCheckedChange = { online = it })
+            }
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = key, onValueChange = { key = it }, singleLine = true,
+                label = { Text("کلید API (از aistudio.google.com/apikey)", fontSize = 12.sp) },
+                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = model, onValueChange = { model = it }, singleLine = true,
+                label = { Text("نام مدل", fontSize = 12.sp) }, modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { Prefs.save(ctx, key.trim(), model.trim(), online); saved = "ذخیره شد" },
+                    modifier = Modifier.weight(1f)) { Text("ذخیره") }
+                OutlinedButton(onClick = {
+                    Prefs.save(ctx, key.trim(), model.trim(), online); saved = "در حال تست…"
+                    Thread {
+                        saved = try { "پاسخ: " + AiBrain.ask(ctx, null, "سلام، فقط بگو متصل شدم").reply }
+                        catch (e: Exception) { "خطا: ${e.message}" }
+                    }.start()
+                }, modifier = Modifier.weight(1f)) { Text("تست اتصال") }
+            }
+            if (saved.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text(saved, color = Color(0xFF90A4AE), fontSize = 12.sp)
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
         Text("تنظیمات لازم (یک بار)", color = Color(0xFF78909C), fontSize = 12.sp)
+        Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SmallBtn("خواندن صفحه") { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             SmallBtn("باتری") {
@@ -117,7 +176,17 @@ fun Home() {
                 } catch (e: Exception) { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))) }
             }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallBtn("اجازه محدودشده (اگر خواندن صفحه خاکستری بود)") {
+                ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+            }
+            SmallBtn("اجازه موسیقی و میکروفون") {
+                perm.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS,
+                    Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_EXTERNAL_STORAGE))
+            }
+        }
+        Spacer(Modifier.height(24.dp))
     }
 }
 

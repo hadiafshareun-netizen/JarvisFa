@@ -23,7 +23,8 @@ class Speaker(ctx: Context) {
     }
     fun speak(text: String) {
         JarvisState.log.value = text
-        if (ready) tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "u")
+        if (ready) tts.speak(text.take(3500), TextToSpeech.QUEUE_FLUSH, null, "u")
+        else JarvisState.status.value = Status.LISTENING
     }
     fun shutdown() { tts.stop(); tts.shutdown() }
 }
