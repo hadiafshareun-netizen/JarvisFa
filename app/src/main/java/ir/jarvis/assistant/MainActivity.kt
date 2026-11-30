@@ -88,6 +88,7 @@ fun HomeTab() {
     val status by JarvisState.status.collectAsState()
     val log by JarvisState.log.collectAsState()
     val ttsOk by JarvisState.ttsOk.collectAsState()
+    val voice by JarvisState.voice.collectAsState()
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
     val color = when (status) {
         Status.AWAKE -> Color(0xFFFFB300); Status.SPEAKING -> Color(0xFF69F0AE)
@@ -122,7 +123,9 @@ fun HomeTab() {
         Text(statusText(status), color = Color.White, fontSize = 17.sp, textAlign = TextAlign.Center)
         Spacer(Modifier.height(6.dp))
         Text(log, color = Color(0xFF90A4AE), fontSize = 14.sp, textAlign = TextAlign.Center, maxLines = 5)
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(4.dp))
+        Text("صدا: " + voice, color = Color(0xFF546E7A), fontSize = 12.sp)
+        Spacer(Modifier.height(12.dp))
 
         val on = status != Status.OFF
         Button(

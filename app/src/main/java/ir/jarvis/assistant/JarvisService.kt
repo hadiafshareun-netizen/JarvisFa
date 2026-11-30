@@ -43,7 +43,7 @@ class JarvisService : Service() {
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize)
             ar.startRecording()
             JarvisState.status.value = Status.LISTENING
-            speaker.awaitReady(4000)
+            speaker.awaitReady(40_000)
             speaker.speak("دستیار گوشی آماده است")
             val buf = ShortArray(4096)
             var skipped = false

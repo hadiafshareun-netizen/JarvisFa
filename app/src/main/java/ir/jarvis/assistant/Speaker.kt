@@ -2,6 +2,8 @@ package ir.jarvis.assistant
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -31,16 +33,20 @@ class Speaker(ctx: Context) {
     @Volatile private var onlineGen = 0
     @Volatile private var player: MediaPlayer? = null
     @Volatile private var latchRef: CountDownLatch? = null
+    @Volatile private var local: LocalVoice? = null
+    @Volatile private var loadingLocal = true
+    @Volatile private var trackRef: AudioTrack? = null
 
     private val initListener = TextToSpeech.OnInitListener { st ->
         if (st == TextToSpeech.SUCCESS) {
             var r = tts.setLanguage(Locale("fa", "IR"))
             if (r < TextToSpeech.LANG_AVAILABLE) r = tts.setLanguage(Locale("fa"))
             ready = r >= TextToSpeech.LANG_AVAILABLE
-            JarvisState.ttsOk.value = ready
+            JarvisState.ttsOk.value = ready || local != null
             if (ready) tts.setSpeechRate(0.95f)
+            if (local == null) JarvisState.voice.value = if (ready) "موتور صدای گوشی" else "فارسی روی گوشی نیست"
         } else {
-            JarvisState.ttsOk.value = false
+            JarvisState.ttsOk.value = local != null
         }
     }
 
@@ -55,6 +61,15 @@ class Speaker(ctx: Context) {
     }
 
     init {
+        thread(name = "local-voice-load") {
+            val v = LocalVoiceLoader.load(app)
+            if (v != null) {
+                local = v
+                JarvisState.ttsOk.value = true
+                JarvisState.voice.value = "صدای فارسی آفلاین (Piper)"
+            }
+            loadingLocal = false
+        }
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) { speaking = true; JarvisState.status.value = Status.SPEAKING }
             override fun onDone(id: String?) { finish(id) }
@@ -73,7 +88,7 @@ class Speaker(ctx: Context) {
 
     fun awaitReady(ms: Long) {
         val end = System.currentTimeMillis() + ms
-        while (!ready && System.currentTimeMillis() < end) Thread.sleep(100)
+        while (System.currentTimeMillis() < end && local == null && (loadingLocal || !ready)) Thread.sleep(100)
     }
 
     private fun chunk(s: String, max: Int): List<String> {
@@ -147,6 +162,63 @@ class Speaker(ctx: Context) {
         }
     }
 
+    // ---------- صدای آفلاین داخل برنامه (Piper) ----------
+    private fun buildTrack(rate: Int): AudioTrack {
+        val min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
+        return AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                .setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+            .setBufferSizeInBytes(maxOf(min, rate * 4))
+            .setTransferMode(AudioTrack.MODE_STREAM).build()
+    }
+
+    private fun speakLocal(v: LocalVoice, chunks: List<String>, after: (() -> Unit)?) {
+        latchRef?.countDown()
+        try { player?.stop() } catch (e: Exception) { }
+        val gen = ++onlineGen
+        speaking = true
+        JarvisState.status.value = Status.SPEAKING
+        thread(name = "local-tts") {
+            var track: AudioTrack? = null
+            var frames = 0
+            try {
+                for (c in chunks) {
+                    if (gen != onlineGen) break
+                    val a = v.synth(c) ?: continue
+                    if (gen != onlineGen) break
+                    val t = track ?: buildTrack(a.sampleRate).also { it.play(); track = it; trackRef = it }
+                    var off = 0
+                    while (off < a.samples.size && gen == onlineGen) {
+                        val n = t.write(a.samples, off, minOf(4096, a.samples.size - off), AudioTrack.WRITE_BLOCKING)
+                        if (n <= 0) break
+                        off += n
+                    }
+                    frames += off
+                }
+                val t = track
+                if (t != null && gen == onlineGen) {
+                    var waited = 0
+                    while (t.playbackHeadPosition < frames && gen == onlineGen && waited < 600) {
+                        Thread.sleep(50); waited++
+                    }
+                }
+            } catch (e: Throwable) {
+                JarvisState.log.value = "خطا در صدای آفلاین"
+            } finally {
+                try { track?.stop() } catch (e: Exception) { }
+                try { track?.release() } catch (e: Exception) { }
+                trackRef = null
+            }
+            if (gen == onlineGen) {
+                speaking = false
+                JarvisState.status.value = Status.LISTENING
+                after?.invoke()
+            }
+        }
+    }
+
     fun speak(text: String, after: (() -> Unit)? = null) {
         JarvisState.log.value = text.take(300)
         val clean = Fa.speakable(text).trim()
@@ -155,6 +227,8 @@ class Speaker(ctx: Context) {
             after?.invoke()
             return
         }
+        val lv = local
+        if (lv != null) { speakLocal(lv, chunk(clean, 200).take(40), after); return }
         if (!ready) {
             if (Net.online(app)) speakOnline(chunk(clean, 180).take(25), after)
             else { JarvisState.status.value = Status.LISTENING; after?.invoke() }
@@ -173,6 +247,7 @@ class Speaker(ctx: Context) {
 
     fun stop() {
         onlineGen++
+        try { trackRef?.pause(); trackRef?.flush() } catch (e: Exception) { }
         latchRef?.countDown()
         try { player?.stop() } catch (e: Exception) { }
         callbacks.clear()

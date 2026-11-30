@@ -10,6 +10,7 @@ object JarvisState {
     val status = MutableStateFlow(Status.OFF)
     val log = MutableStateFlow("")
     val ttsOk = MutableStateFlow<Boolean?>(null)
+    val voice = MutableStateFlow("")
     @Volatile var wakeRequest = false
     @Volatile var stopRequest = false
 }

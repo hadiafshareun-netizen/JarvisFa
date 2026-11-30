@@ -17,7 +17,7 @@ android {
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
-    androidResources { noCompress += listOf("mdl", "fst", "conf", "int", "dubm", "ie", "mat", "stats", "txt", "carpa") }
+    androidResources { noCompress += listOf("mdl", "fst", "conf", "int", "dubm", "ie", "mat", "stats", "txt", "carpa", "onnx") }
 }
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.09.00"))
