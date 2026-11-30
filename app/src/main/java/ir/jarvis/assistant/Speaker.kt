@@ -1,18 +1,36 @@
 package ir.jarvis.assistant
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 
+/**
+ * گفتار فارسی: اگر موتور صدای فارسی روی گوشی باشد از آن استفاده می‌کند،
+ * وگرنه (با اینترنت) صدای آنلاین فارسی را پخش می‌کند.
+ */
 class Speaker(ctx: Context) {
     @Volatile var speaking = false
     @Volatile var ready = false
     @Volatile private var lastId = ""
+    private val app = ctx.applicationContext
     private val counter = AtomicInteger()
     private val callbacks = ConcurrentHashMap<String, () -> Unit>()
+
+    @Volatile private var onlineGen = 0
+    @Volatile private var player: MediaPlayer? = null
+    @Volatile private var latchRef: CountDownLatch? = null
 
     private val initListener = TextToSpeech.OnInitListener { st ->
         if (st == TextToSpeech.SUCCESS) {
@@ -21,15 +39,14 @@ class Speaker(ctx: Context) {
             ready = r >= TextToSpeech.LANG_AVAILABLE
             JarvisState.ttsOk.value = ready
             if (ready) tts.setSpeechRate(0.95f)
-            else JarvisState.log.value = "صدای فارسی روی گوشی نصب نیست"
         } else {
             JarvisState.ttsOk.value = false
         }
     }
 
     /** اگر موتور صدای Sherpa (با صدای فارسی) نصب باشد، مستقیم از همان استفاده می‌شود. */
-    private fun enginePkg(ctx: Context): String? = try {
-        ctx.packageManager.getInstalledPackages(0).map { it.packageName }
+    private fun enginePkg(c: Context): String? = try {
+        c.packageManager.getInstalledPackages(0).map { it.packageName }
             .firstOrNull { it.startsWith("com.k2fsa.sherpa.onnx.tts") }
     } catch (e: Exception) { null }
 
@@ -59,26 +76,91 @@ class Speaker(ctx: Context) {
         while (!ready && System.currentTimeMillis() < end) Thread.sleep(100)
     }
 
-    private fun chunk(s: String): List<String> {
+    private fun chunk(s: String, max: Int): List<String> {
         val out = ArrayList<String>()
         val sb = StringBuilder()
         for (ch in s) {
             sb.append(ch)
-            if ((ch in ".؟!؛\n" && sb.length > 40) || sb.length > 220) { out.add(sb.toString().trim()); sb.setLength(0) }
+            if ((ch in ".؟!؛\n" && sb.length > 40) || sb.length >= max) { out.add(sb.toString().trim()); sb.setLength(0) }
         }
         if (sb.isNotBlank()) out.add(sb.toString().trim())
         return out.filter { it.isNotBlank() }
     }
 
+    // ---------- صدای آنلاین (وقتی موتور فارسی روی گوشی نیست) ----------
+    private fun fetchMp3(text: String): File? {
+        val u = URL("https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=fa&q=" + URLEncoder.encode(text, "UTF-8"))
+        val c = u.openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 8000
+            c.readTimeout = 12000
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+            c.setRequestProperty("Referer", "https://translate.google.com/")
+            if (c.responseCode != 200) return null
+            val f = File.createTempFile("tts", ".mp3", app.cacheDir)
+            c.inputStream.use { i -> f.outputStream().use { o -> i.copyTo(o) } }
+            return f
+        } finally { c.disconnect() }
+    }
+
+    private fun playFile(f: File) {
+        val latch = CountDownLatch(1)
+        latchRef = latch
+        val mp = MediaPlayer()
+        player = mp
+        try {
+            mp.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            mp.setDataSource(f.absolutePath)
+            mp.setOnCompletionListener { latch.countDown() }
+            mp.setOnErrorListener { _, _, _ -> latch.countDown(); true }
+            mp.prepare()
+            mp.start()
+            latch.await(60, TimeUnit.SECONDS)
+        } finally {
+            try { mp.release() } catch (e: Exception) { }
+            player = null
+        }
+    }
+
+    private fun speakOnline(chunks: List<String>, after: (() -> Unit)?) {
+        latchRef?.countDown()
+        try { player?.stop() } catch (e: Exception) { }
+        val gen = ++onlineGen
+        speaking = true
+        JarvisState.status.value = Status.SPEAKING
+        thread(name = "online-tts") {
+            try {
+                for (c in chunks) {
+                    if (gen != onlineGen) return@thread
+                    val f = fetchMp3(c)
+                    if (f == null) { JarvisState.log.value = "صدای آنلاین در دسترس نبود (فیلترشکن؟)"; break }
+                    if (gen != onlineGen) { f.delete(); return@thread }
+                    try { playFile(f) } finally { f.delete() }
+                }
+            } catch (e: Exception) { }
+            if (gen == onlineGen) {
+                speaking = false
+                JarvisState.status.value = Status.LISTENING
+                after?.invoke()
+            }
+        }
+    }
+
     fun speak(text: String, after: (() -> Unit)? = null) {
         JarvisState.log.value = text.take(300)
         val clean = Fa.speakable(text).trim()
-        if (!ready || clean.isEmpty()) {
+        if (clean.isEmpty()) {
             JarvisState.status.value = Status.LISTENING
             after?.invoke()
             return
         }
-        val chunks = chunk(clean).take(40)
+        if (!ready) {
+            if (Net.online(app)) speakOnline(chunk(clean, 180).take(25), after)
+            else { JarvisState.status.value = Status.LISTENING; after?.invoke() }
+            return
+        }
+        val chunks = chunk(clean, 220).take(40)
         val base = "u" + counter.incrementAndGet()
         callbacks.clear()
         lastId = base + "-" + (chunks.size - 1)
@@ -90,11 +172,14 @@ class Speaker(ctx: Context) {
     }
 
     fun stop() {
+        onlineGen++
+        latchRef?.countDown()
+        try { player?.stop() } catch (e: Exception) { }
         callbacks.clear()
         tts.stop()
         speaking = false
         JarvisState.status.value = Status.LISTENING
     }
 
-    fun shutdown() { tts.stop(); tts.shutdown() }
+    fun shutdown() { stop(); tts.shutdown() }
 }

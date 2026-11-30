@@ -138,7 +138,7 @@ fun HomeTab() {
         if (ttsOk == false) {
             Spacer(Modifier.height(12.dp))
             Column(Modifier.fillMaxWidth().background(Color(0xFF3A1F1F), RoundedCornerShape(12.dp)).padding(12.dp)) {
-                Text("صدای فارسی روی گوشی نصب نیست، پس دستیار حرف نمی‌زند. موتور صدای فارسی (Sherpa) را نصب کن، بعد دستیار را خاموش و دوباره فعال کن.", color = Color.White, fontSize = 13.sp)
+                Text("موتور صدای فارسی روی گوشی نیست. فعلاً با اینترنت (و فیلترشکن) صدای آنلاین پخش می‌شود. برای صدای آفلاین، موتور Sherpa را نصب کن.", color = Color.White, fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SmallBtn("گرفتن موتور صدا از گیت‌هاب خودت") {

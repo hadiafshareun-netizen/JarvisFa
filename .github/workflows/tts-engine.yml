@@ -1,5 +1,5 @@
-name: Persian TTS engine
-on: [push, workflow_dispatch]
+name: Persian TTS engine (manual)
+on: workflow_dispatch
 jobs:
   fetch:
     runs-on: ubuntu-latest
