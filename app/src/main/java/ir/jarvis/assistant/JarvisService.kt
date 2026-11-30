@@ -45,14 +45,11 @@ class JarvisService : Service() {
             JarvisState.status.value = Status.LISTENING
             speaker.awaitReady(40_000)
             speaker.speak("دستیار گوشی آماده است")
-            val buf = ShortArray(4096)
+            val buf = ShortArray(1024)   // هر بار ۶۴ میلی‌ثانیه، برای واکنش سریع
             var skipped = false
             while (running) {
                 if (JarvisState.stopRequest) { JarvisState.stopRequest = false; speaker.stop() }
-                if (JarvisState.wakeRequest) {
-                    JarvisState.wakeRequest = false
-                    wakeUp()
-                }
+                if (JarvisState.wakeRequest) { JarvisState.wakeRequest = false; wakeUp() }
                 val n = ar.read(buf, 0, buf.size)
                 if (n <= 0) continue
                 val now = System.currentTimeMillis()
@@ -68,19 +65,23 @@ class JarvisService : Service() {
         }
     }
 
-    private fun beep() { muteUntil = System.currentTimeMillis() + 500; Chime.play() }
+    private fun beep() { muteUntil = System.currentTimeMillis() + 300; Chime.play() }
 
     private fun openWindow(ms: Long) {
         awakeUntil = System.currentTimeMillis() + ms
         JarvisState.status.value = Status.AWAKE
     }
 
-    private fun wakeUp() {
-        beep()
+    private fun askCommand() {
         awakeUntil = Long.MAX_VALUE
         JarvisState.status.value = Status.AWAKE
-        speaker.speak("بله") { openWindow(10_000) }
+        thread(name = "wake-reply") {
+            Thread.sleep(150)   // بعد از صدای کوتاه بیدارشدن
+            speaker.speak("بله") { openWindow(10_000) }
+        }
     }
+
+    private fun wakeUp() { beep(); askCommand() }
 
     private fun expire() {
         awakeUntil = 0
@@ -104,37 +105,41 @@ class JarvisService : Service() {
         if (wi >= 0) {
             beep()
             val cmd = tt.drop(wi + 1).joinToString(" ")
-            if (cmd.isBlank()) {
-                awakeUntil = Long.MAX_VALUE
-                JarvisState.status.value = Status.AWAKE
-                speaker.speak("بله") { openWindow(10_000) }
-            } else execute(cmd)
+            if (cmd.isBlank()) askCommand() else execute(cmd, false)
         } else if (awake) {
-            execute(t)
+            execute(t, true)
         }
     }
 
-    private fun execute(cmd: String) {
+    private fun execute(cmd: String, fromWindow: Boolean) {
         busy = true
         awakeUntil = 0
         JarvisState.status.value = Status.THINKING
         thread(name = "assistant-cmd") {
             try {
-                ChatLog.add(ChatMsg(true, cmd, true))
+                val wasDialog = Assistant.inDialog
                 val r = try { Assistant.handle(applicationContext, cmd) }
                 catch (e: Exception) { Assistant.Reply("مشکلی پیش آمد، دوباره بگو") }
+                // حرف‌های اطراف بعد از جواب (که دستور نبودند) بی‌صدا نادیده گرفته می‌شوند
+                if (fromWindow && !wasDialog && r.say.contains("متوجه")) {
+                    Assistant.cancel()
+                    openWindow(5_000)
+                    return@thread
+                }
+                ChatLog.add(ChatMsg(true, cmd, true))
                 if (r.say.isNotBlank()) ChatLog.add(ChatMsg(false, r.say, true))
                 deliver(r)
             } finally { busy = false }
         }
     }
 
+    /** بعد از هر جواب، چند ثانیه بدون گفتن «گوشی» آماده دستور بعدی می‌ماند. */
     private fun deliver(r: Assistant.Reply) {
         val w = muteUntil - System.currentTimeMillis()
         if (w > 0) Thread.sleep(w)
         if (r.say.isBlank()) { awakeUntil = 0; JarvisState.status.value = Status.LISTENING; return }
-        awakeUntil = if (r.listen) Long.MAX_VALUE else 0L
-        speaker.speak(r.say) { if (r.listen) openWindow(12_000) }
+        awakeUntil = Long.MAX_VALUE
+        speaker.speak(r.say) { openWindow(if (r.listen) 12_000 else 7_000) }
     }
 
     override fun onDestroy() {
