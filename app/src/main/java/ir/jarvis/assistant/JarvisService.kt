@@ -6,34 +6,30 @@ import android.content.pm.ServiceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
 import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
-import java.io.ByteArrayOutputStream
 import kotlin.concurrent.thread
 
 class JarvisService : Service() {
     @Volatile private var running = false
     @Volatile private var busy = false
+    @Volatile private var awakeUntil = 0L      // 0 = بیدار نیست، MAX = منتظر پایان صحبت
+    @Volatile private var muteUntil = 0L
     private lateinit var speaker: Speaker
-    private var awakeUntil = 0L
-    private val utt = ByteArrayOutputStream()
-    private val wakeWords = listOf("مرد اهنی", "اهنی", "جارویس", "جاروس", "جارویز", "ژارویس", "جارویش", "چارویس")
 
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
         if (i?.action == "STOP") { stopSelf(); return START_NOT_STICKY }
-        val ch = "jarvis"
+        val ch = "assistant"
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(ch, "جارویس", NotificationManager.IMPORTANCE_LOW))
-        val n = Notification.Builder(this, ch).setContentTitle("جارویس در حال گوش دادن است")
+        nm.createNotificationChannel(NotificationChannel(ch, "دستیار گوشی", NotificationManager.IMPORTANCE_LOW))
+        val n = Notification.Builder(this, ch).setContentTitle("دستیار گوشی در حال گوش دادن است")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now).setOngoing(true).build()
         startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        if (!running) { running = true; speaker = Speaker(this); thread(name = "jarvis-loop") { loop() } }
+        if (!running) { running = true; speaker = Speaker(this); thread(name = "assistant-loop") { loop() } }
         return START_STICKY
     }
 
@@ -47,31 +43,23 @@ class JarvisService : Service() {
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize)
             ar.startRecording()
             JarvisState.status.value = Status.LISTENING
+            speaker.awaitReady(4000)
+            speaker.speak("دستیار گوشی آماده است")
             val buf = ShortArray(4096)
-            val bytes = ByteArray(buf.size * 2)
             var skipped = false
             while (running) {
+                if (JarvisState.stopRequest) { JarvisState.stopRequest = false; speaker.stop() }
                 if (JarvisState.wakeRequest) {
                     JarvisState.wakeRequest = false
-                    awakeUntil = System.currentTimeMillis() + 10_000
-                    JarvisState.status.value = Status.AWAKE
-                    MusicPlayer.duck(true); unduckLater()
-                    speaker.speak("بله؟")
+                    wakeUp()
                 }
                 val n = ar.read(buf, 0, buf.size)
                 if (n <= 0) continue
-                if (speaker.speaking || busy) { utt.reset(); skipped = true; continue }
+                val now = System.currentTimeMillis()
+                if (speaker.speaking || busy || now < muteUntil) { skipped = true; continue }
                 if (skipped) { rec.reset(); skipped = false }
-
-                for (k in 0 until n) { bytes[2 * k] = (buf[k].toInt() and 0xFF).toByte(); bytes[2 * k + 1] = (buf[k].toInt() shr 8).toByte() }
-                utt.write(bytes, 0, n * 2)
-                if (utt.size() > 640_000) { val b = utt.toByteArray(); utt.reset(); utt.write(b, b.size - 320_000, 320_000) }
-
-                if (rec.acceptWaveForm(buf, n)) {
-                    val text = JSONObject(rec.result).optString("text")
-                    val pcm = utt.toByteArray(); utt.reset()
-                    handle(text, pcm)
-                }
+                if (awakeUntil in 1 until Long.MAX_VALUE && now > awakeUntil) expire()
+                if (rec.acceptWaveForm(buf, n)) handle(JSONObject(rec.result).optString("text"))
             }
             ar.stop(); ar.release(); rec.close(); model.close()
         } catch (e: Throwable) {
@@ -80,51 +68,80 @@ class JarvisService : Service() {
         }
     }
 
-    private fun unduckLater() { Handler(Looper.getMainLooper()).postDelayed({ MusicPlayer.duck(false) }, 8000) }
+    private fun beep() { muteUntil = System.currentTimeMillis() + 500; Chime.play() }
 
-    private fun handle(text: String, pcm: ByteArray) {
+    private fun openWindow(ms: Long) {
+        awakeUntil = System.currentTimeMillis() + ms
+        JarvisState.status.value = Status.AWAKE
+    }
+
+    private fun wakeUp() {
+        beep()
+        awakeUntil = Long.MAX_VALUE
+        JarvisState.status.value = Status.AWAKE
+        speaker.speak("بله") { openWindow(10_000) }
+    }
+
+    private fun expire() {
+        awakeUntil = 0
+        if (Assistant.inDialog) {
+            Assistant.cancel()
+            speaker.speak("منتظر ماندم، لغو شد")
+        } else {
+            JarvisState.status.value = Status.LISTENING
+        }
+    }
+
+    private fun handle(text: String) {
         val t = Persian.normalize(text)
         if (t.isBlank()) return
         JarvisState.log.value = t
         val now = System.currentTimeMillis()
-        val loose = Persian.loose(t)
-        var cmd = t
-        val lw = wakeWords.firstOrNull { loose.contains(Persian.loose(it)) }
-        if (lw != null) {
-            val lwl = Persian.loose(lw)
-            cmd = t.substring(loose.indexOf(lwl) + lwl.length).trim()
-            MusicPlayer.duck(true); unduckLater()
-            if (cmd.isEmpty()) { awakeUntil = now + 10_000; JarvisState.status.value = Status.AWAKE; speaker.speak("بله؟"); return }
-        } else if (now > awakeUntil) return
-        awakeUntil = 0
-        busy = true
-        thread(name = "jarvis-cmd") {
-            try { process(cmd, pcm) } finally { busy = false }
+        val lt = Persian.loose(t).split(" ").filter { it.isNotEmpty() }
+        val tt = t.split(" ").filter { it.isNotEmpty() }
+        val wi = lt.take(3).indexOfFirst { it == "گوشی" || it == "کوشی" }
+        val awake = awakeUntil != 0L && now <= awakeUntil
+        if (wi >= 0) {
+            beep()
+            val cmd = tt.drop(wi + 1).joinToString(" ")
+            if (cmd.isBlank()) {
+                awakeUntil = Long.MAX_VALUE
+                JarvisState.status.value = Status.AWAKE
+                speaker.speak("بله") { openWindow(10_000) }
+            } else execute(cmd)
+        } else if (awake) {
+            execute(t)
         }
     }
 
-    private fun process(cmd: String, pcm: ByteArray) {
-        var reply: String
-        try {
-            val useAi = Prefs.online(this) && Prefs.key(this).isNotBlank() && Net.online(this)
-            if (useAi) {
-                JarvisState.status.value = Status.THINKING
-                val r = AiBrain.ask(this, pcm, cmd)
-                if (r.transcript.isNotBlank()) JarvisState.log.value = "«${r.transcript}»"
-                reply = CommandEngine.perform(this, r)
-            } else {
-                reply = CommandEngine.run(this, cmd)
-            }
-        } catch (e: Exception) {
-            JarvisState.log.value = "هوش مصنوعی در دسترس نبود: ${e.message}"
-            reply = try { CommandEngine.run(this, cmd) } catch (e2: Exception) { "نتوانستم انجام بدهم" }
+    private fun execute(cmd: String) {
+        busy = true
+        awakeUntil = 0
+        JarvisState.status.value = Status.THINKING
+        thread(name = "assistant-cmd") {
+            try {
+                ChatLog.add(ChatMsg(true, cmd, true))
+                val r = try { Assistant.handle(applicationContext, cmd) }
+                catch (e: Exception) { Assistant.Reply("مشکلی پیش آمد، دوباره بگو") }
+                if (r.say.isNotBlank()) ChatLog.add(ChatMsg(false, r.say, true))
+                deliver(r)
+            } finally { busy = false }
         }
-        if (reply.isNotBlank()) speaker.speak(reply) else JarvisState.status.value = Status.LISTENING
+    }
+
+    private fun deliver(r: Assistant.Reply) {
+        val w = muteUntil - System.currentTimeMillis()
+        if (w > 0) Thread.sleep(w)
+        if (r.say.isBlank()) { awakeUntil = 0; JarvisState.status.value = Status.LISTENING; return }
+        awakeUntil = if (r.listen) Long.MAX_VALUE else 0L
+        speaker.speak(r.say) { if (r.listen) openWindow(12_000) }
     }
 
     override fun onDestroy() {
         running = false
         if (::speaker.isInitialized) speaker.shutdown()
+        Assistant.cancel()
+        ChatLog.clear()
         JarvisState.status.value = Status.OFF
         super.onDestroy()
     }

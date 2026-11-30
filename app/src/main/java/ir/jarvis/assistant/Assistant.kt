@@ -1,0 +1,310 @@
+package ir.jarvis.assistant
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Context
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
+import android.os.BatteryManager
+import android.view.KeyEvent
+
+/** مغز دستیار: فهمیدن منظور (آفلاین)، گفتگوی چندمرحله‌ای، و کمک گرفتن از وب فقط برای جستجو. */
+object Assistant {
+    data class Reply(val say: String, val listen: Boolean = false)
+
+    private enum class Step { NONE, NAME, PICK, APP, SIM, CONFIRM, TEXT, REVIEW, SEARCH }
+
+    private var step = Step.NONE
+    private var isCall = false
+    private var confirmed = false
+    private var name = ""
+    private var cands: List<Contacts.C> = emptyList()
+    private var contact: Contacts.C? = null
+    private var sim: Int? = null
+    private var msgr: Messenger.App? = null
+    private var text = ""
+    private var pending = ""
+
+    val inDialog: Boolean get() = step != Step.NONE
+
+    @Synchronized fun cancel() { reset() }
+
+    private fun reset() {
+        step = Step.NONE; isCall = false; confirmed = false; name = ""; cands = emptyList()
+        contact = null; sim = null; msgr = null; text = ""; pending = ""
+    }
+
+    // ---------- واژه‌های ثابت (همه با Fa.norm یکدست) ----------
+    private fun set(vararg w: String) = w.map { Fa.norm(it) }.toSet()
+    private val YES = set("بله", "آره", "اره", "باشه", "درسته", "تایید", "اوکی", "ok", "اوهوم", "بزن", "بفرما")
+    private val NO = set("نه", "نخیر", "خیر")
+    private val CANCEL = set("کنسل", "لغو", "ولش", "بیخیال", "انصراف", "cancel")
+    private val SEND = set("ارسال", "بفرست", "بفرستش", "بله", "آره", "اره", "درسته", "بزن", "بفرستید")
+    private val REDO = set("دوباره", "مجدد", "عوض", "تغییر", "اصلاح")
+    private val CALL_NOISE = set("به", "با", "برای", "زنگ", "بزن", "بزنید", "تماس", "بگیر", "بگیرید", "تلفن", "کن", "رو", "را", "لطفا", "یه")
+    private val MSG_NOISE = set("به", "برای", "پیام", "پیامک", "بده", "بدید", "بفرست", "بفرستید", "ارسال", "کن", "بنویس",
+        "در", "توی", "تو", "با", "داخل", "روی", "از", "رو", "را", "لطفا", "یه", "واتساپ", "واتس", "اپ", "واتساب",
+        "تلگرام", "روبیکا", "ایتا", "بله", "که", "بگو", "متن")
+    private val SIM_RE = Regex("(?:سیمکارت|سیم)\\s+\\S+")
+
+    private fun prep(c: String) = c.replace("سیم کارت", "سیمکارت").replace("اس ام اس", "پیامک")
+        .replace("پیام کوتاه", "پیامک").replace("واتس اپ", "واتساپ")
+
+    private fun tokens(c: String) = c.split(" ").filter { it.isNotBlank() }
+    private fun anyTok(c: String, w: Set<String>) = tokens(c).any { it in w }
+    private fun isCancel(c: String) = tokens(c).size <= 3 && (anyTok(c, CANCEL) || c.contains("بی خیال"))
+    private fun cleanName(c: String, noise: Set<String>) = tokens(c).filter { it !in noise }.joinToString(" ")
+
+    private fun simDesignator(t: String): Int? = when (t) {
+        "1", "یک", "اول", "یکم", "اولی" -> 1
+        "2", "دو", "دوم", "دومی" -> 2
+        else -> null
+    }
+
+    private fun simOf(c: String, loose: Boolean): Int? {
+        val m = Regex("(?:سیمکارت|سیم)\\s+(\\S+)").find(c)
+        val s = m?.let { simDesignator(it.groupValues[1]) }
+        if (s != null) return s
+        return if (loose) tokens(c).firstNotNullOfOrNull { simDesignator(it) } else null
+    }
+
+    // ---------- نقطه ورود ----------
+    @Synchronized fun handle(ctx: Context, input: String): Reply {
+        val c = Fa.norm(input).replace(Regex("\\s+"), " ").trim()
+        if (c.isEmpty()) return Reply("")
+        return if (step != Step.NONE) dialog(ctx, c, input) else newCommand(ctx, c, input)
+    }
+
+    // ---------- دستور تازه ----------
+    private fun newCommand(ctx: Context, c0: String, raw: String): Reply {
+        val c = prep(c0)
+        fun has(vararg w: String) = w.any { c.contains(Fa.norm(it)) }
+        val toks = tokens(c)
+        return when {
+            (has("زنگ") && has("بزن", "بزنید", "بزنی")) || (has("تماس") && has("بگیر", "بگیرید", "بزن")) || has("تلفن بزن") ->
+                startCall(ctx, c)
+            has("پیام", "پیامک") && has("بده", "بدید", "بفرست", "بفرستید", "بنویس", "ارسال") -> startMessage(ctx, c, raw)
+            "اخبار" in toks || "خبر" in toks || "خبرها" in toks -> newsReply(ctx, c)
+            has("صفحه") && has("بخون", "بخوان", "بخونی", "چی نوشته", "چیه") -> readScreen(ctx)
+            has("باز کن", "بازکن", "باز کنید", "اجرا کن") -> Reply(Apps.open(ctx, appName(c)))
+            has("چراغ", "فلاش") && has("روشن") -> { torch(ctx, true); Reply("چراغ روشن شد") }
+            has("چراغ", "فلاش") && has("خاموش") -> { torch(ctx, false); Reply("چراغ خاموش شد") }
+            has("صدا", "ولوم") && has("زیاد", "بلند", "بالا") -> { vol(ctx, AudioManager.ADJUST_RAISE); Reply("صدا بیشتر شد") }
+            has("صدا", "ولوم") && has("کم", "اهسته", "پایین") -> { vol(ctx, AudioManager.ADJUST_LOWER); Reply("صدا کمتر شد") }
+            has("باتری", "شارژ") -> Reply(battery(ctx))
+            has("خانه") && has("برو", "برگرد") -> Reply(global(AccessibilityService.GLOBAL_ACTION_HOME, "رفتم صفحه اصلی"))
+            has("برگرد", "عقب") -> Reply(global(AccessibilityService.GLOBAL_ACTION_BACK, "برگشتم"))
+            has("بعدی") && has("اهنگ", "اهنگ", "موسیقی", "اهنگ") -> { Media.key(ctx, KeyEvent.KEYCODE_MEDIA_NEXT); Reply("آهنگ بعدی") }
+            has("قبلی") && has("اهنگ", "موسیقی") -> { Media.key(ctx, KeyEvent.KEYCODE_MEDIA_PREVIOUS); Reply("آهنگ قبلی") }
+            has("قطع", "توقف", "بایست", "پاز", "مکث") -> { Media.key(ctx, KeyEvent.KEYCODE_MEDIA_PAUSE); Reply("متوقف شد") }
+            has("ادامه") -> { Media.key(ctx, KeyEvent.KEYCODE_MEDIA_PLAY); Reply("ادامه می‌دهم") }
+            has("پخش", "اهنگ", "موسیقی", "موزیک") -> Reply(Media.play(ctx, musicQuery(c)))
+            has("تاریخ", "چندمه", "چندم") -> Reply(Fa.dateSpeech())
+            has("ساعت") && has("چنده", "چند", "چیه", "بگو") -> Reply(Fa.nowSpeech())
+            has("چه کارهایی", "چکار می", "کمک", "راهنما") -> Reply(HELP)
+            has("اسمت", "تو کی", "کی هستی") -> Reply("من دستیار گوشی هستم")
+            has("سلام", "درود") -> Reply("سلام! چه کاری برایت انجام بدهم؟")
+            has("حالت", "خوبی", "چطوری") -> Reply("خوبم، ممنون. شما چطورید؟")
+            has("ممنون", "مرسی", "دستت درد نکنه") -> Reply("خواهش می‌کنم")
+            isQuestion(c) -> webReply(ctx, searchQuery(c))
+            toks.size >= 3 -> { pending = searchQuery(c); step = Step.SEARCH; Reply("دستور را متوجه نشدم. می‌خواهی در اینترنت جستجو کنم؟", true) }
+            else -> Reply("متوجه نشدم، دوباره بگو")
+        }
+    }
+
+    private const val HELP = "می‌توانم تماس بگیرم، پیامک و پیام در واتساپ، تلگرام، روبیکا و ایتا بفرستم، اخبار را خلاصه کنم، " +
+        "در اینترنت جستجو کنم، صفحه را بخوانم، برنامه باز کنم، موسیقی پخش کنم و چراغ و صدا را کنترل کنم"
+
+    private fun isQuestion(c: String): Boolean = listOf("کیست", "چیست", "چیه", "کی بود", "کجاست", "چطور", "چگونه", "چرا",
+        "چند", "کدام", "آیا", "جستجو", "سرچ", "بگرد", "توضیح بده", "درباره", "یعنی چی", "چی هست", "کی هست", "چی بود")
+        .any { c.contains(Fa.norm(it)) }
+
+    private fun searchQuery(c: String): String = c.replace(Regex("(جستجو کن|سرچ کن|بگرد|در اینترنت|توی اینترنت|لطفا|برام|برای من)"), " ")
+        .replace(Regex("\\s+"), " ").trim()
+
+    private fun appName(c: String): String {
+        val stop = set("باز", "کن", "کنید", "بازکن", "رو", "را", "برنامه", "اپ", "اپلیکیشن", "نرم", "افزار", "اجرا", "لطفا")
+        return tokens(c).filter { it !in stop }.joinToString("")
+    }
+
+    private fun musicQuery(c: String): String {
+        val stop = set("پخش", "کن", "کنید", "اهنگ", "موسیقی", "موزیک", "رو", "را", "از", "لطفا", "یه", "یک", "برام", "برای", "من")
+        return tokens(c).filter { it !in stop }.joinToString(" ")
+    }
+
+    private fun webReply(ctx: Context, q: String): Reply =
+        if (!Net.online(ctx)) Reply("اینترنت وصل نیست") else Reply(Web.answer(q))
+
+    private fun newsReply(ctx: Context, c: String): Reply {
+        if (!Net.online(ctx)) return Reply("اینترنت وصل نیست")
+        val topic = tokens(c).filter { it !in set("اخبار", "خبر", "خبرها", "رو", "را", "برام", "بخون", "بخوان", "امروز", "بگو", "لطفا", "من", "برای", "درباره", "از", "مهم", "مهمترین", "روز") }
+            .joinToString(" ")
+        return Reply(Web.news(topic))
+    }
+
+    private fun readScreen(ctx: Context): Reply {
+        if (!Security.unlocked(ctx)) return Reply("گوشی قفل است. اول قفل را باز کن")
+        val svc = ScreenReaderService.instance ?: return Reply("سرویس خواندن صفحه فعال نیست. از دکمه‌های تنظیمات پایین صفحه روشنش کن")
+        val t = svc.readScreen()
+        return if (t.isBlank()) Reply("متنی روی صفحه پیدا نکردم") else Reply(t.take(3000))
+    }
+
+    // ---------- کارهای ساده ----------
+    private fun torch(ctx: Context, on: Boolean) {
+        val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val id = cm.cameraIdList.firstOrNull {
+            cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+        } ?: return
+        cm.setTorchMode(id, on)
+    }
+
+    private fun vol(ctx: Context, dir: Int) {
+        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        repeat(3) { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI) }
+    }
+
+    private fun battery(ctx: Context): String {
+        val bm = ctx.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        return "باتری " + bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) + " درصد است"
+    }
+
+    private fun global(action: Int, ok: String): String {
+        val s = ScreenReaderService.instance ?: return "سرویس خواندن صفحه فعال نیست"
+        s.global(action)
+        return ok
+    }
+
+    // ---------- تماس و پیام ----------
+    private fun startCall(ctx: Context, c: String): Reply {
+        reset(); isCall = true
+        sim = simOf(c, false)
+        name = cleanName(c.replace(SIM_RE, " "), CALL_NOISE)
+        return advance(ctx)
+    }
+
+    private fun startMessage(ctx: Context, c0: String, raw: String): Reply {
+        reset(); isCall = false
+        val n = Persian.normalize(raw)
+        val m = Regex("\\s(?:که|بنویس|بگو|متن)\\s+(.+)$").find(n)
+        val head = if (m != null) n.substring(0, m.range.first) else n
+        if (m != null) text = m.groupValues[1].trim()
+        val c = prep(Fa.norm(head))
+        sim = simOf(c, false)
+        msgr = Messenger.parse(c, false)
+        name = cleanName(c.replace(SIM_RE, " "), MSG_NOISE)
+        return advance(ctx)
+    }
+
+    private fun simText(): String = if (sim != null) " با سیم کارت " + (if (sim == 1) "یک" else "دو") else ""
+
+    /** اولین مورد کم را از کاربر می‌پرسد و وقتی همه چیز کامل شد ادامه می‌دهد. */
+    private fun advance(ctx: Context): Reply {
+        if (!Security.unlocked(ctx)) { reset(); return Reply("گوشی قفل است. اول قفل را باز کن") }
+        if (contact == null) {
+            if (name.isBlank()) {
+                step = Step.NAME
+                return Reply(if (isCall) "به چه کسی زنگ بزنم؟" else "به چه کسی پیام بدهم؟", true)
+            }
+            if (!Contacts.has(ctx)) { reset(); return Reply("اجازه دسترسی به مخاطبین را در برنامه بده") }
+            val r = Contacts.find(ctx, name)
+            when {
+                r.isEmpty() -> {
+                    val n = name; name = ""; step = Step.NAME
+                    return Reply("مخاطبی به اسم $n پیدا نکردم. اسم دقیق را دوباره بگو", true)
+                }
+                r.size == 1 -> contact = r[0]
+                else -> {
+                    cands = r.take(3); step = Step.PICK
+                    return Reply("چند مخاطب پیدا کردم: " + cands.joinToString("، ") { it.name } + ". کدام را می‌خواهی؟", true)
+                }
+            }
+        }
+        val ct = contact ?: return Reply("مشکلی پیش آمد")
+        if (!isCall && msgr == null) {
+            step = Step.APP
+            return Reply("در کدام پیام‌رسان؟ واتساپ، تلگرام، روبیکا، ایتا، بله یا پیامک", true)
+        }
+        if ((isCall || msgr == Messenger.App.SMS) && sim == null && Telephony.simCount(ctx) >= 2) {
+            step = Step.SIM
+            return Reply("با کدام سیم کارت؟ یک یا دو", true)
+        }
+        if (!confirmed) {
+            step = Step.CONFIRM
+            return Reply(
+                if (isCall) "با ${ct.name}${simText()} تماس بگیرم؟"
+                else "به ${ct.name} در ${msgr?.fa}${simText()} پیام بدهم؟", true)
+        }
+        if (isCall) {
+            val r = Telephony.call(ctx, ct.number, sim)
+            reset(); return Reply(r)
+        }
+        if (text.isBlank()) { step = Step.TEXT; return Reply("متن پیام را بگو", true) }
+        step = Step.REVIEW
+        return Reply("متن پیام: $text . بگو ارسال کن، یا دوباره برای نوشتن از اول، یا کنسل", true)
+    }
+
+    private fun sendNow(ctx: Context): Reply {
+        if (!Security.unlocked(ctx)) { reset(); return Reply("گوشی قفل است. اول قفل را باز کن") }
+        val ct = contact; val app = msgr
+        if (ct == null || app == null) { reset(); return Reply("مشکلی پیش آمد") }
+        val r = Messenger.send(ctx, app, ct, text, sim)
+        reset()
+        return Reply(r)
+    }
+
+    private fun pickContact(c: String): Contacts.C? {
+        val ord = listOf(set("اول", "اولی", "یک", "1"), set("دوم", "دومی", "دو", "2"), set("سوم", "سومی", "سه", "3"))
+        val t = tokens(c)
+        ord.forEachIndexed { i, ws -> if (i < cands.size && t.any { it in ws }) return cands[i] }
+        val hit = cands.filter { cd ->
+            val nn = Fa.norm(cd.name)
+            t.filter { it.length > 1 }.any { nn.contains(it) }
+        }
+        return if (hit.size == 1) hit[0] else null
+    }
+
+    private fun dialog(ctx: Context, c: String, raw: String): Reply {
+        if (step != Step.TEXT && isCancel(c)) { reset(); return Reply("باشه، لغو شد") }
+        if (step == Step.TEXT && tokens(c).size <= 2 && anyTok(c, CANCEL)) { reset(); return Reply("باشه، لغو شد") }
+        return when (step) {
+            Step.NAME -> {
+                name = cleanName(c, if (isCall) CALL_NOISE else MSG_NOISE)
+                advance(ctx)
+            }
+            Step.PICK -> {
+                val p = pickContact(c)
+                if (p == null) Reply("متوجه نشدم. اسم کامل را بگو، یا بگو اولی، دومی، سومی", true)
+                else { contact = p; advance(ctx) }
+            }
+            Step.APP -> {
+                val a = Messenger.parse(c, true)
+                if (a == null) Reply("متوجه نشدم. واتساپ، تلگرام، روبیکا، ایتا، بله یا پیامک؟", true)
+                else { msgr = a; advance(ctx) }
+            }
+            Step.SIM -> {
+                val s = simOf(c, true)
+                if (s == null) Reply("یک یا دو؟", true) else { sim = s; advance(ctx) }
+            }
+            Step.CONFIRM -> when {
+                anyTok(c, NO) -> { reset(); Reply("باشه، لغو شد") }
+                anyTok(c, YES) -> { confirmed = true; advance(ctx) }
+                else -> Reply("بله یا نه؟", true)
+            }
+            Step.TEXT -> {
+                text = Persian.normalize(raw)
+                advance(ctx)
+            }
+            Step.REVIEW -> when {
+                anyTok(c, CANCEL) -> { reset(); Reply("باشه، لغو شد") }
+                anyTok(c, REDO) || c.contains("از اول") -> { text = ""; step = Step.TEXT; Reply("باشه، متن پیام را دوباره بگو", true) }
+                anyTok(c, SEND) -> sendNow(ctx)
+                else -> Reply("ارسال کن، دوباره یا کنسل؟", true)
+            }
+            Step.SEARCH -> when {
+                anyTok(c, YES) -> { val q = pending; reset(); webReply(ctx, q) }
+                else -> { reset(); Reply("باشه") }
+            }
+            Step.NONE -> Reply("")
+        }
+    }
+}
