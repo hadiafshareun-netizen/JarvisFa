@@ -138,12 +138,12 @@ fun HomeTab() {
         if (ttsOk == false) {
             Spacer(Modifier.height(12.dp))
             Column(Modifier.fillMaxWidth().background(Color(0xFF3A1F1F), RoundedCornerShape(12.dp)).padding(12.dp)) {
-                Text("صدای فارسی روی گوشی نصب نیست، پس دستیار حرف نمی‌زند.", color = Color.White, fontSize = 13.sp)
+                Text("صدای فارسی روی گوشی نصب نیست، پس دستیار حرف نمی‌زند. موتور صدای فارسی (Sherpa) را نصب کن، بعد دستیار را خاموش و دوباره فعال کن.", color = Color.White, fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SmallBtn("نصب صدای فارسی") {
-                        try { ctx.startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)) }
-                        catch (e: Exception) { ctx.startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
+                    SmallBtn("گرفتن موتور صدا از گیت‌هاب خودت") {
+                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
+                            "https://github.com/hadiafshareun-netizen/JarvisFa/actions")))
                     }
                     SmallBtn("تنظیمات تبدیل متن به گفتار") {
                         try { ctx.startActivity(Intent("com.android.settings.TTS_SETTINGS")) }

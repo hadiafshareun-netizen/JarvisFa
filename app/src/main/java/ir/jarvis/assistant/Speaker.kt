@@ -14,7 +14,7 @@ class Speaker(ctx: Context) {
     private val counter = AtomicInteger()
     private val callbacks = ConcurrentHashMap<String, () -> Unit>()
 
-    private val tts: TextToSpeech = TextToSpeech(ctx) { st ->
+    private val initListener = TextToSpeech.OnInitListener { st ->
         if (st == TextToSpeech.SUCCESS) {
             var r = tts.setLanguage(Locale("fa", "IR"))
             if (r < TextToSpeech.LANG_AVAILABLE) r = tts.setLanguage(Locale("fa"))
@@ -25,6 +25,16 @@ class Speaker(ctx: Context) {
         } else {
             JarvisState.ttsOk.value = false
         }
+    }
+
+    /** اگر موتور صدای Sherpa (با صدای فارسی) نصب باشد، مستقیم از همان استفاده می‌شود. */
+    private fun enginePkg(ctx: Context): String? = try {
+        ctx.packageManager.getInstalledPackages(0).map { it.packageName }
+            .firstOrNull { it.startsWith("com.k2fsa.sherpa.onnx.tts") }
+    } catch (e: Exception) { null }
+
+    private val tts: TextToSpeech = enginePkg(ctx).let { pkg ->
+        if (pkg != null) TextToSpeech(ctx, initListener, pkg) else TextToSpeech(ctx, initListener)
     }
 
     init {
