@@ -37,6 +37,15 @@ jobs:
           tar xf voice.tar.bz2 -C ../app/src/main/assets/piper
           cp ../extras/PiperVoice.kt ../app/src/main/java/ir/jarvis/assistant/PiperVoice.kt
           ls ../app/src/main/assets/piper
+      - name: Add female voice (optional)
+        if: steps.voice.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -e
+          mkdir -p tmp app/src/main/assets/piper_f
+          curl -fL -o tmp/female.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-mimic3-fa-haaniye_low.tar.bz2"
+          tar xf tmp/female.tar.bz2 -C app/src/main/assets/piper_f
+          ls app/src/main/assets/piper_f
       - name: Build with offline voice
         id: b1
         continue-on-error: true
@@ -45,7 +54,7 @@ jobs:
       - name: Build without voice (fallback)
         if: steps.b1.outcome != 'success'
         run: |
-          rm -rf app/src/main/jniLibs app/src/main/assets/piper app/src/main/java/com/k2fsa app/src/main/java/ir/jarvis/assistant/PiperVoice.kt
+          rm -rf app/src/main/jniLibs app/src/main/assets/piper app/src/main/assets/piper_f app/src/main/java/com/k2fsa app/src/main/java/ir/jarvis/assistant/PiperVoice.kt
           gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:

@@ -49,6 +49,7 @@ class JarvisService : Service() {
             var skipped = false
             while (running) {
                 if (JarvisState.stopRequest) { JarvisState.stopRequest = false; speaker.stop() }
+                JarvisState.sayRequest?.let { JarvisState.sayRequest = null; speaker.speak(it) }
                 if (JarvisState.wakeRequest) { JarvisState.wakeRequest = false; wakeUp() }
                 val n = ar.read(buf, 0, buf.size)
                 if (n <= 0) continue

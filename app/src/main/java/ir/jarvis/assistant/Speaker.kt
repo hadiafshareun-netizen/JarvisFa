@@ -69,7 +69,11 @@ class Speaker(ctx: Context) {
             val v = LocalVoiceLoader.load(app)
             if (v != null) {
                 // جمله‌های پرتکرار از قبل ساخته می‌شوند تا بلافاصله پخش شوند
-                try { synthCached(v, "بله"); synthCached(v, "دستیار گوشی آماده است") } catch (e: Throwable) { }
+                try {
+                    synthCached(v, "بله", false); synthCached(v, "دستیار گوشی آماده است", false)
+                    if (v.hasFemale) { synthCached(v, "بله", true); synthCached(v, "دستیار گوشی آماده است", true) }
+                } catch (e: Throwable) { }
+                JarvisState.femaleOk.value = v.hasFemale
                 local = v
                 JarvisState.ttsOk.value = true
                 JarvisState.voice.value = "صدای فارسی آفلاین (Piper)"
@@ -114,10 +118,11 @@ class Speaker(ctx: Context) {
     }
 
     // ---------- صدای آفلاین داخل برنامه (Piper) ----------
-    private fun synthCached(v: LocalVoice, text: String): LocalVoice.Audio? {
-        cache[text]?.let { return it }
-        val a = v.synth(text)
-        if (a != null && text.length <= 40) cache[text] = a
+    private fun synthCached(v: LocalVoice, text: String, female: Boolean): LocalVoice.Audio? {
+        val key = (if (female) "f:" else "m:") + text
+        cache[key]?.let { return it }
+        val a = v.synth(text, female)
+        if (a != null && text.length <= 40) cache[key] = a
         return a
     }
 
@@ -132,7 +137,7 @@ class Speaker(ctx: Context) {
             .setTransferMode(AudioTrack.MODE_STREAM).build()
     }
 
-    private fun speakLocal(v: LocalVoice, chunks: List<String>, after: (() -> Unit)?) {
+    private fun speakLocal(v: LocalVoice, chunks: List<String>, female: Boolean, after: (() -> Unit)?) {
         latchRef?.countDown()
         try { player?.stop() } catch (e: Exception) { }
         val gen = ++onlineGen
@@ -145,7 +150,7 @@ class Speaker(ctx: Context) {
             try {
                 for (c in chunks) {
                     if (gen != onlineGen) break
-                    q.put(synthCached(v, c) ?: SKIP)
+                    q.put(synthCached(v, c, female) ?: SKIP)
                 }
             } catch (e: Throwable) { }
             q.put(END)
@@ -261,7 +266,11 @@ class Speaker(ctx: Context) {
             return
         }
         val lv = local
-        if (lv != null) { speakLocal(lv, chunk(clean, 200, 70).take(40), after); return }
+        if (lv != null) {
+            val female = AppPrefs.female(app) && lv.hasFemale
+            speakLocal(lv, chunk(clean, 200, 70).take(40), female, after)
+            return
+        }
         if (!ready) {
             if (Net.online(app)) speakOnline(chunk(clean, 180, 180).take(25), after)
             else { JarvisState.status.value = Status.LISTENING; after?.invoke() }

@@ -68,16 +68,25 @@ private fun statusText(s: Status) = when (s) {
 }
 
 @Composable
+fun TabBtn(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    if (selected) Button(onClick = onClick, modifier = modifier) { Text(label) }
+    else OutlinedButton(onClick = onClick, modifier = modifier) { Text(label) }
+}
+
+@Composable
 fun Root() {
     var tab by remember { mutableStateOf(0) }
     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF02060C), Color(0xFF0A1622)))).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (tab == 0) Button(onClick = { tab = 0 }, modifier = Modifier.weight(1f)) { Text("خانه") }
-            else OutlinedButton(onClick = { tab = 0 }, modifier = Modifier.weight(1f)) { Text("خانه") }
-            if (tab == 1) Button(onClick = { tab = 1 }, modifier = Modifier.weight(1f)) { Text("گفتگو") }
-            else OutlinedButton(onClick = { tab = 1 }, modifier = Modifier.weight(1f)) { Text("گفتگو") }
+            TabBtn("خانه", tab == 0, Modifier.weight(1f)) { tab = 0 }
+            TabBtn("گفتگو", tab == 1, Modifier.weight(1f)) { tab = 1 }
+            TabBtn("⚙️", tab == 2, Modifier.width(64.dp)) { tab = 2 }
         }
-        if (tab == 0) HomeTab() else ChatTab()
+        when (tab) {
+            0 -> HomeTab()
+            1 -> ChatTab()
+            else -> SettingsTab()
+        }
     }
 }
 
@@ -141,12 +150,12 @@ fun HomeTab() {
         if (ttsOk == false) {
             Spacer(Modifier.height(12.dp))
             Column(Modifier.fillMaxWidth().background(Color(0xFF3A1F1F), RoundedCornerShape(12.dp)).padding(12.dp)) {
-                Text("موتور صدای فارسی روی گوشی نیست. برنامه SherpaTTS را از F-Droid نصب کن، داخلش صدای فارسی را دانلود کن، بعد دستیار را خاموش و دوباره فعال کن.", color = Color.White, fontSize = 13.sp)
+                Text("صدای فارسی روی گوشی نیست. برنامه SherpaTTS را از F-Droid نصب کن و صدای فارسی را داخلش دانلود کن، یا آخرین نسخه دستیار را نصب کن.",
+                    color = Color.White, fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SmallBtn("نصب SherpaTTS (F-Droid)") {
-                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
-                            "https://f-droid.org/packages/org.woheller69.ttsengine/")))
+                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://f-droid.org/packages/org.woheller69.ttsengine/")))
                     }
                     SmallBtn("تنظیمات تبدیل متن به گفتار") {
                         try { ctx.startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
@@ -155,9 +164,49 @@ fun HomeTab() {
                 }
             }
         }
-
         Spacer(Modifier.height(14.dp))
-        Text("تنظیمات لازم (یک بار)", color = Color(0xFF78909C), fontSize = 12.sp)
+        Text("برای انتخاب صدای زن یا مرد و دسترسی‌ها، از ⚙️ بالای صفحه استفاده کن", color = Color(0xFF546E7A), fontSize = 12.sp, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+fun SettingsTab() {
+    val ctx = LocalContext.current
+    val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+    var female by remember { mutableStateOf(AppPrefs.female(ctx)) }
+    val femaleOk by JarvisState.femaleOk.collectAsState()
+    val sample = "سلام، من دستیار گوشی هستم. این صدای من است."
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Spacer(Modifier.height(8.dp))
+        Text("تنظیمات", fontSize = 22.sp, color = Color.White)
+        Spacer(Modifier.height(16.dp))
+
+        Column(Modifier.fillMaxWidth().background(Color(0xFF0E1A26), RoundedCornerShape(14.dp)).padding(12.dp)) {
+            Text("صدای دستیار", color = Color.White, fontSize = 15.sp)
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TabBtn("صدای مرد", !female, Modifier.weight(1f)) {
+                    female = false; AppPrefs.setFemale(ctx, false); JarvisState.sayRequest = sample
+                }
+                TabBtn("صدای زن", female, Modifier.weight(1f)) {
+                    female = true; AppPrefs.setFemale(ctx, true); JarvisState.sayRequest = sample
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                if (femaleOk == false) "صدای زن در این نسخه ساخته نشد؛ فعلاً با صدای مرد حرف می‌زند."
+                else "با انتخاب هر صدا یک نمونه پخش می‌شود (دستیار باید فعال باشد).",
+                color = Color(0xFF90A4AE), fontSize = 12.sp
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+        Text("دسترسی‌ها و تنظیمات لازم (یک بار)", color = Color(0xFF78909C), fontSize = 12.sp)
         Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SmallBtn("خواندن صفحه") { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }

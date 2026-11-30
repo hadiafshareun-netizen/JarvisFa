@@ -5,7 +5,8 @@ import android.content.Context
 /** صدای آفلاین داخل برنامه. پیاده‌سازی (PiperVoice) فقط وقتی ساخت موفق باشد به برنامه اضافه می‌شود. */
 interface LocalVoice {
     class Audio(val samples: FloatArray, val sampleRate: Int)
-    fun synth(text: String): Audio?
+    val hasFemale: Boolean
+    fun synth(text: String, female: Boolean): Audio?
 }
 
 object LocalVoiceLoader {

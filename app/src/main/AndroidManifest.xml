@@ -19,7 +19,8 @@
         android:allowBackup="false"
         android:usesCleartextTraffic="false"
         android:label="دستیار گوشی"
-        android:icon="@android:drawable/ic_btn_speak_now"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true"

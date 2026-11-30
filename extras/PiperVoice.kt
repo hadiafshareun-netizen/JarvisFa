@@ -7,15 +7,20 @@ import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import java.io.File
 
+/** صدای مرد از assets/piper و صدای زن (اختیاری) از assets/piper_f بارگذاری می‌شود. */
 class PiperVoice(ctx: Context) : LocalVoice {
-    private val tts: OfflineTts
+    private val male: OfflineTts = load(ctx, "piper") ?: throw IllegalStateException("male voice missing")
+    private val fem: OfflineTts? = try { load(ctx, "piper_f") } catch (e: Throwable) { null }
 
-    init {
-        val dir = File(ctx.filesDir, "piper")
+    override val hasFemale: Boolean get() = fem != null
+
+    private fun load(ctx: Context, asset: String): OfflineTts? {
+        if ((ctx.assets.list(asset) ?: emptyArray()).isEmpty()) return null
+        val dir = File(ctx.filesDir, asset)
         val ok = File(dir, ".done")
         if (!ok.exists()) {
             dir.deleteRecursively(); dir.mkdirs()
-            copy(ctx, "piper", dir)
+            copy(ctx, asset, dir)
             ok.writeText("1")
         }
         val sub = dir.listFiles()!!.first { it.isDirectory }
@@ -30,7 +35,7 @@ class PiperVoice(ctx: Context) : LocalVoice {
                 numThreads = 4
             )
         )
-        tts = OfflineTts(null, cfg)
+        return OfflineTts(null, cfg)
     }
 
     private fun copy(ctx: Context, path: String, out: File) {
@@ -43,8 +48,9 @@ class PiperVoice(ctx: Context) : LocalVoice {
         }
     }
 
-    override fun synth(text: String): LocalVoice.Audio? = try {
-        val a = tts.generate(text, 0, 1.0f)
+    override fun synth(text: String, female: Boolean): LocalVoice.Audio? = try {
+        val e = if (female && fem != null) fem else male
+        val a = e.generate(text, 0, 1.0f)
         LocalVoice.Audio(a.samples, a.sampleRate)
-    } catch (e: Throwable) { null }
+    } catch (t: Throwable) { null }
 }
