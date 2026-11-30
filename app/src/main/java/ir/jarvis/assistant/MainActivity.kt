@@ -138,12 +138,12 @@ fun HomeTab() {
         if (ttsOk == false) {
             Spacer(Modifier.height(12.dp))
             Column(Modifier.fillMaxWidth().background(Color(0xFF3A1F1F), RoundedCornerShape(12.dp)).padding(12.dp)) {
-                Text("موتور صدای فارسی روی گوشی نیست. فعلاً با اینترنت (و فیلترشکن) صدای آنلاین پخش می‌شود. برای صدای آفلاین، موتور Sherpa را نصب کن.", color = Color.White, fontSize = 13.sp)
+                Text("موتور صدای فارسی روی گوشی نیست. برنامه SherpaTTS را از F-Droid نصب کن، داخلش صدای فارسی را دانلود کن، بعد دستیار را خاموش و دوباره فعال کن.", color = Color.White, fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SmallBtn("گرفتن موتور صدا از گیت‌هاب خودت") {
+                    SmallBtn("نصب SherpaTTS (F-Droid)") {
                         ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
-                            "https://github.com/hadiafshareun-netizen/JarvisFa/actions")))
+                            "https://f-droid.org/packages/org.woheller69.ttsengine/")))
                     }
                     SmallBtn("تنظیمات تبدیل متن به گفتار") {
                         try { ctx.startActivity(Intent("com.android.settings.TTS_SETTINGS")) }

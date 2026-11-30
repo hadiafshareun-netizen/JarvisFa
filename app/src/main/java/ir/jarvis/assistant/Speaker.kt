@@ -47,7 +47,7 @@ class Speaker(ctx: Context) {
     /** اگر موتور صدای Sherpa (با صدای فارسی) نصب باشد، مستقیم از همان استفاده می‌شود. */
     private fun enginePkg(c: Context): String? = try {
         c.packageManager.getInstalledPackages(0).map { it.packageName }
-            .firstOrNull { it.startsWith("com.k2fsa.sherpa.onnx.tts") }
+            .firstOrNull { it.startsWith("com.k2fsa.sherpa.onnx.tts") || it == "org.woheller69.ttsengine" }
     } catch (e: Exception) { null }
 
     private val tts: TextToSpeech = enginePkg(ctx).let { pkg ->
