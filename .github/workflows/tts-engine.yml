@@ -4,18 +4,29 @@ jobs:
   fetch:
     runs-on: ubuntu-latest
     steps:
-      - name: Download Persian voice engine APK (Sherpa-ONNX, Piper fa_IR amir)
+      - name: Download Persian voice engine APK (Sherpa-ONNX)
         run: |
-          H=https://huggingface.co/csukuangfj/sherpa-onnx-apk/resolve
-          for u in \
-            "$H/db3eb9cd38a3b53d6ef34b416b1161b7d9fb8e2c/tts-engine-new/1.10.17/sherpa-onnx-1.10.17-arm64-v8a-fa-tts-engine-vits-piper-fa_IR-amir-medium.apk" \
-            "$H/main/tts-engine-new/1.10.17/sherpa-onnx-1.10.17-arm64-v8a-fa-tts-engine-vits-piper-fa_IR-amir-medium.apk" \
-            "$H/main/tts-engine-2/sherpa-onnx-1.10.0-arm64-v8a-fa-tts-engine-vits-piper-fa_IR-amir-medium.apk"; do
-            echo "Trying $u"
-            if curl -fL --retry 3 -o persian-tts-engine.apk "$u"; then break; fi
+          cands=(
+            "1278de78228c55080c260a44306fc74759330e23|tts-engine-new/1.10.33/sherpa-onnx-1.10.33-arm64-v8a-fa-tts-engine-vits-piper-fa_IR-gyro-medium.apk"
+            "db3eb9cd38a3b53d6ef34b416b1161b7d9fb8e2c|tts-engine-new/1.10.17/sherpa-onnx-1.10.17-arm64-v8a-fa-tts-engine-vits-piper-fa_IR-amir-medium.apk"
+            "583ed81afcd68d4a73fc47c583a4b6142611a2a5|tts-engine-new/1.10.20/sherpa-onnx-1.10.20-arm64-v8a-fa-tts-engine-vits-mimic3-fa-haaniye_low.apk"
+          )
+          for host in https://huggingface.co https://hf-mirror.com; do
+            for c in "${cands[@]}"; do
+              rev="${c%%|*}"
+              path="${c#*|}"
+              url="$host/csukuangfj/sherpa-onnx-apk/resolve/$rev/$path"
+              echo "== $url"
+              code=$(curl -sS -L --retry 2 -o persian-tts-engine.apk -w '%{http_code} %{size_download}' "$url" || true)
+              echo "result: $code"
+              if [ "${code%% *}" = "200" ] && unzip -tq persian-tts-engine.apk >/dev/null 2>&1; then
+                echo "OK"
+                exit 0
+              fi
+            done
           done
-          ls -l persian-tts-engine.apk
-          unzip -tq persian-tts-engine.apk
+          echo "ALL FAILED"
+          exit 1
       - uses: actions/upload-artifact@v4
         with:
           name: persian-tts-engine
