@@ -144,6 +144,7 @@ class JarvisService : Service() {
         val awake = awakeUntil != 0L && now <= awakeUntil
         if (wi >= 0) {
             if (!forced) beep()
+            JarvisState.understood.value = System.currentTimeMillis()
             val cmd = tt.drop(wi + 1).joinToString(" ")
             if (cmd.isBlank()) askCommand() else execute(cmd, false)
         } else if (forced) {
@@ -168,6 +169,8 @@ class JarvisService : Service() {
                     openWindow(5_000)
                     return@thread
                 }
+                if (r.say.contains("متوجه")) JarvisState.confused.value = System.currentTimeMillis()
+                else if (r.say.isNotBlank()) JarvisState.understood.value = System.currentTimeMillis()
                 ChatLog.add(ChatMsg(true, cmd, true))
                 if (r.say.isNotBlank()) ChatLog.add(ChatMsg(false, r.say, true))
                 deliver(r)

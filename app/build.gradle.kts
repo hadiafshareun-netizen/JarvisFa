@@ -10,9 +10,20 @@ android {
         applicationId = "ir.jarvis.assistant"
         minSdk = 29
         targetSdk = 34
-        versionCode = 4
-        versionName = "4.0"
+        versionCode = (project.findProperty("vc") as String?)?.toIntOrNull() ?: 4
+        versionName = "4.1"
         ndk { abiFilters += listOf("arm64-v8a") } // Poco X6 Pro
+    }
+    signingConfigs {
+        create("fixed") {
+            storeFile = rootProject.file("keystore/assistant.jks")
+            storePassword = "assistant-key-2026"
+            keyAlias = "assistant"
+            keyPassword = "assistant-key-2026"
+        }
+    }
+    buildTypes {
+        getByName("debug") { signingConfig = signingConfigs.getByName("fixed") }
     }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

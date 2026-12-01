@@ -50,12 +50,12 @@ jobs:
         id: b1
         continue-on-error: true
         if: steps.voice.outcome == 'success'
-        run: gradle assembleDebug
+        run: gradle assembleDebug -Pvc=$((100 + ${{ github.run_number }}))
       - name: Build without voice (fallback)
         if: steps.b1.outcome != 'success'
         run: |
           rm -rf app/src/main/jniLibs app/src/main/assets/piper app/src/main/assets/piper_f app/src/main/java/com/k2fsa app/src/main/java/ir/jarvis/assistant/PiperVoice.kt
-          gradle assembleDebug
+          gradle assembleDebug -Pvc=$((100 + ${{ github.run_number }}))
       - uses: actions/upload-artifact@v4
         with:
           name: jarvis-apk

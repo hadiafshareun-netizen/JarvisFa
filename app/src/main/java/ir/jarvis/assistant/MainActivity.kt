@@ -7,14 +7,16 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
-import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -22,29 +24,45 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val PERMS = arrayOf(
     Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS,
     Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE,
     Manifest.permission.SEND_SMS, Manifest.permission.READ_PHONE_STATE
 )
+
+private val Cyan = Color(0xFF4FE3FF)
+private val Ink = Color(0xFFE6FAFF)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(b: Bundle?) {
@@ -63,7 +81,7 @@ private fun statusText(s: Status) = when (s) {
     Status.LISTENING -> "گوش می‌دهم… بگو «گوشی»"
     Status.AWAKE -> "بفرمایید"
     Status.THINKING -> "در حال فکر کردن…"
-    Status.SPEAKING -> "در حال صحبت (برای قطع، گوی را لمس کن)"
+    Status.SPEAKING -> "در حال صحبت (برای قطع، دستیار را لمس کن)"
     Status.ERROR -> "خطا"
 }
 
@@ -73,100 +91,461 @@ fun TabBtn(label: String, selected: Boolean, modifier: Modifier, onClick: () -> 
     else OutlinedButton(onClick = onClick, modifier = modifier) { Text(label) }
 }
 
+// ---------------------------------------------------------------- ساعت انیمیشن
 @Composable
-fun Root() {
-    var tab by remember { mutableStateOf(0) }
-    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF02060C), Color(0xFF0A1622)))).statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TabBtn("خانه", tab == 0, Modifier.weight(1f)) { tab = 0 }
-            TabBtn("گفتگو", tab == 1, Modifier.weight(1f)) { tab = 1 }
-            TabBtn("⚙️", tab == 2, Modifier.width(64.dp)) { tab = 2 }
+fun rememberClock(): State<Float> {
+    val t = remember { mutableStateOf(0f) }
+    LaunchedEffect(Unit) {
+        val start = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            t.value = (((now - start) / 1_000_000_000.0) % 3600.0).toFloat()
         }
-        when (tab) {
-            0 -> HomeTab()
-            1 -> ChatTab()
-            else -> SettingsTab()
+    }
+    return t
+}
+
+// ---------------------------------------------------------------- پس‌زمینه هولوگرامی
+@Composable
+fun HoloBackground(clock: State<Float>) {
+    val pts = remember {
+        val r = kotlin.random.Random(11)
+        List(40) { floatArrayOf(r.nextFloat(), r.nextFloat(), (1 + r.nextInt(3)).toFloat(), r.nextFloat() * 6.28f, 1f + r.nextFloat() * 2f) }
+    }
+    Canvas(Modifier.fillMaxSize()) {
+        val t = clock.value
+        val w = size.width
+        val h = size.height
+        drawRect(Brush.verticalGradient(listOf(Color(0xFF010612), Color(0xFF051233), Color(0xFF020A1E))))
+        drawCircle(
+            Brush.radialGradient(listOf(Color(0xFF1B6BFF).copy(alpha = 0.28f), Color.Transparent), center = Offset(w * 0.5f, h * 0.36f), radius = w * 0.95f),
+            radius = w * 0.95f, center = Offset(w * 0.5f, h * 0.36f)
+        )
+        // حلقه‌های چرخان پایین صفحه
+        for (i in 0..2) {
+            val rad = w * (0.55f + i * 0.22f)
+            drawArc(
+                Cyan.copy(alpha = 0.22f - i * 0.05f), t * (10f + 7f * i) + i * 70f, 70f, false,
+                Offset(w * 0.5f - rad, h * 1.05f - rad), Size(rad * 2, rad * 2), style = Stroke(2.dp.toPx())
+            )
+            drawArc(
+                Color(0xFF3B7BFF).copy(alpha = 0.2f), -t * (8f + 5f * i) + i * 130f, 50f, false,
+                Offset(w * 0.5f - rad, h * 1.05f - rad), Size(rad * 2, rad * 2), style = Stroke(2.dp.toPx())
+            )
+        }
+        // ذرات شناور
+        pts.forEach { p ->
+            val y = 1f - ((p[1] + (t / 30f) * p[2]) % 1f)
+            val x = p[0] * w + sin(t * 0.5f + p[3]) * 14.dp.toPx()
+            val a = 0.12f + 0.38f * ((sin(t * 1.5f + p[3]) + 1f) / 2f)
+            drawCircle(Cyan.copy(alpha = a), p[4].dp.toPx(), Offset(x, y * h))
+        }
+    }
+}
+
+// ---------------------------------------------------------------- آیکن‌های نئونی
+enum class IconKind { USER, GEAR, POWER, BELL, CHAT, MSG, MIC }
+
+@Composable
+fun HoloIcon(kind: IconKind, tint: Color, dp: Dp) {
+    Canvas(Modifier.size(dp)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.085f
+        val st = Stroke(sw, cap = StrokeCap.Round)
+        when (kind) {
+            IconKind.USER -> {
+                drawCircle(tint, w * 0.19f, Offset(w * 0.5f, h * 0.32f), style = st)
+                drawArc(tint, 200f, 140f, false, Offset(w * 0.16f, h * 0.58f), Size(w * 0.68f, h * 0.62f), style = st)
+            }
+            IconKind.GEAR -> {
+                val c = Offset(w / 2f, h / 2f)
+                drawCircle(tint, w * 0.18f, c, style = st)
+                drawCircle(tint, w * 0.31f, c, style = Stroke(sw * 0.8f))
+                for (i in 0 until 8) {
+                    val a = i * (PI.toFloat() / 4f)
+                    drawLine(
+                        tint, Offset(c.x + cos(a) * w * 0.34f, c.y + sin(a) * w * 0.34f),
+                        Offset(c.x + cos(a) * w * 0.46f, c.y + sin(a) * w * 0.46f), sw * 1.5f, StrokeCap.Round
+                    )
+                }
+            }
+            IconKind.POWER -> {
+                drawArc(tint, -60f, 300f, false, Offset(w * 0.16f, h * 0.2f), Size(w * 0.68f, h * 0.68f), style = st)
+                drawLine(tint, Offset(w * 0.5f, h * 0.06f), Offset(w * 0.5f, h * 0.48f), sw, StrokeCap.Round)
+            }
+            IconKind.BELL -> {
+                drawArc(tint, 180f, 180f, false, Offset(w * 0.2f, h * 0.14f), Size(w * 0.6f, h * 0.56f), style = st)
+                drawLine(tint, Offset(w * 0.2f, h * 0.42f), Offset(w * 0.14f, h * 0.7f), sw, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.8f, h * 0.42f), Offset(w * 0.86f, h * 0.7f), sw, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.1f, h * 0.72f), Offset(w * 0.9f, h * 0.72f), sw, StrokeCap.Round)
+                drawCircle(tint, w * 0.07f, Offset(w * 0.5f, h * 0.86f))
+                drawLine(tint, Offset(w * 0.5f, h * 0.06f), Offset(w * 0.5f, h * 0.14f), sw, StrokeCap.Round)
+            }
+            IconKind.CHAT -> {
+                drawRoundRect(tint, Offset(w * 0.1f, h * 0.12f), Size(w * 0.8f, h * 0.56f), CornerRadius(w * 0.14f, w * 0.14f), style = st)
+                drawLine(tint, Offset(w * 0.3f, h * 0.68f), Offset(w * 0.24f, h * 0.88f), sw, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.24f, h * 0.88f), Offset(w * 0.46f, h * 0.68f), sw, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.28f, h * 0.32f), Offset(w * 0.72f, h * 0.32f), sw, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.28f, h * 0.48f), Offset(w * 0.56f, h * 0.48f), sw, StrokeCap.Round)
+            }
+            IconKind.MSG -> {
+                drawRoundRect(tint, Offset(w * 0.08f, h * 0.14f), Size(w * 0.84f, h * 0.54f), CornerRadius(w * 0.27f, w * 0.27f), style = st)
+                drawLine(tint, Offset(w * 0.62f, h * 0.68f), Offset(w * 0.72f, h * 0.88f), sw, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.72f, h * 0.88f), Offset(w * 0.46f, h * 0.68f), sw, StrokeCap.Round)
+                for (i in 0..2) drawCircle(tint, w * 0.05f, Offset(w * (0.32f + 0.18f * i), h * 0.41f))
+            }
+            IconKind.MIC -> {
+                drawRoundRect(tint, Offset(w * 0.36f, h * 0.06f), Size(w * 0.28f, h * 0.5f), CornerRadius(w * 0.14f, w * 0.14f), style = st)
+                drawArc(tint, 0f, 180f, false, Offset(w * 0.2f, h * 0.28f), Size(w * 0.6f, h * 0.52f), style = st)
+                drawLine(tint, Offset(w * 0.5f, h * 0.8f), Offset(w * 0.5f, h * 0.93f), sw, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.34f, h * 0.93f), Offset(w * 0.66f, h * 0.93f), sw, StrokeCap.Round)
+            }
         }
     }
 }
 
 @Composable
-fun HomeTab() {
+fun RoundBtn(kind: IconKind, alpha: Float, onClick: () -> Unit) {
+    Box(
+        Modifier.size(46.dp).clip(CircleShape)
+            .background(Cyan.copy(alpha = 0.12f), CircleShape)
+            .border(1.2.dp, Cyan.copy(alpha = 0.6f * alpha), CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) { HoloIcon(kind, Cyan.copy(alpha = alpha), 24.dp) }
+}
+
+@Composable
+fun GlassTile(modifier: Modifier, selected: Boolean, label: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(20.dp)
+    val border = Brush.verticalGradient(
+        listOf(Cyan.copy(alpha = if (selected) 0.95f else 0.45f), Color(0xFF2B6BFF).copy(alpha = if (selected) 0.8f else 0.25f))
+    )
+    Column(
+        modifier.height(86.dp).clip(shape)
+            .background(Brush.verticalGradient(listOf(Cyan.copy(alpha = if (selected) 0.22f else 0.10f), Color(0xFF0A2A6B).copy(alpha = 0.35f))), shape)
+            .border(1.2.dp, border, shape)
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+    ) {
+        icon()
+        if (label.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Text(label, color = Color(0xFFD8F6FF), fontSize = 12.sp)
+        }
+        if (selected) {
+            Spacer(Modifier.height(4.dp))
+            Box(Modifier.width(34.dp).height(3.dp).background(Cyan, RoundedCornerShape(2.dp)))
+        }
+    }
+}
+
+@Composable
+fun SpeechBubble(text: String, modifier: Modifier) {
+    val shape = RoundedCornerShape(26.dp)
+    Box(
+        modifier.clip(shape)
+            .background(Brush.verticalGradient(listOf(Cyan.copy(alpha = 0.16f), Color(0xFF0A2A6B).copy(alpha = 0.4f))), shape)
+            .border(1.4.dp, Brush.horizontalGradient(listOf(Cyan.copy(alpha = 0.9f), Color(0xFF2B6BFF).copy(alpha = 0.5f), Cyan.copy(alpha = 0.9f))), shape)
+            .padding(horizontal = 22.dp, vertical = 16.dp),
+        contentAlignment = Alignment.Center
+    ) { Text(text, color = Ink, fontSize = 18.sp, textAlign = TextAlign.Center, maxLines = 4) }
+}
+
+// ---------------------------------------------------------------- شخصیت دستیار (گوی خندان)
+@Composable
+fun Avatar(status: Status, clock: State<Float>, modifier: Modifier, onClick: () -> Unit) {
+    val understoodAt by JarvisState.understood.collectAsState()
+    val confusedAt by JarvisState.confused.collectAsState()
+    val boost = remember { Animatable(0f) }
+    val spinExtra = remember { Animatable(0f) }
+    val shake = remember { Animatable(0f) }
+    val ring = remember { mutableStateOf(0f) }
+    val speed by rememberUpdatedState(if (status == Status.THINKING) 260f else if (status == Status.OFF) 12f else 55f)
+
+    LaunchedEffect(understoodAt) {
+        if (understoodAt > 0L && System.currentTimeMillis() - understoodAt < 2000) {
+            boost.snapTo(1f)
+            launch { spinExtra.animateTo(spinExtra.value + 360f, tween(900)) }
+            boost.animateTo(0f, tween(1500))
+        }
+    }
+    LaunchedEffect(confusedAt) {
+        if (confusedAt > 0L && System.currentTimeMillis() - confusedAt < 2000) {
+            repeat(3) { shake.animateTo(1f, tween(70)); shake.animateTo(-1f, tween(70)) }
+            shake.animateTo(0f, tween(70))
+        }
+    }
+    LaunchedEffect(Unit) {
+        var last = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            ring.value = (ring.value + (now - last) / 1e9f * speed) % 360f
+            last = now
+        }
+    }
+    Canvas(modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)) {
+        drawAvatar(clock.value, ring.value + spinExtra.value, status, boost.value, shake.value)
+    }
+}
+
+private fun DrawScope.drawAvatar(t: Float, ringDeg: Float, status: Status, boost: Float, shake: Float) {
+    val w = size.width
+    val h = size.height
+    val r = minOf(w * 0.30f, h * 0.30f)
+    val bob = sin(t * 1.7f) * 7.dp.toPx()
+    val c = Offset(w / 2f + shake * r * 0.08f, h * 0.42f + bob)
+    val off = status == Status.OFF
+    val dim = if (off) 0.35f else 1f
+
+    // پایه هولوگرام
+    val by = h * 0.90f
+    for (i in 0..3) {
+        val rx = r * (1.45f - i * 0.28f)
+        val pulse = 0.5f + 0.5f * sin(t * 2f - i * 0.7f)
+        drawOval(
+            Cyan.copy(alpha = (0.15f + 0.35f * pulse) * dim), Offset(w / 2f - rx, by - rx * 0.22f),
+            Size(rx * 2f, rx * 0.44f), style = Stroke(1.6.dp.toPx())
+        )
+    }
+    val beam = Path().apply {
+        moveTo(c.x - r * 0.55f, c.y + r * 0.75f)
+        lineTo(c.x + r * 0.55f, c.y + r * 0.75f)
+        lineTo(w / 2f + r * 1.2f, by)
+        lineTo(w / 2f - r * 1.2f, by)
+        close()
+    }
+    drawPath(beam, Brush.verticalGradient(listOf(Color.Transparent, Cyan.copy(alpha = 0.28f * dim)), startY = c.y + r * 0.75f, endY = by))
+
+    // هاله
+    drawCircle(
+        Brush.radialGradient(listOf(Color(0xFF3AA8FF).copy(alpha = (0.35f + 0.3f * boost) * dim), Color.Transparent), center = c, radius = r * 1.9f),
+        radius = r * 1.9f, center = c
+    )
+
+    // حلقه مداری
+    val tilt = -0.24f
+    val a = r * 1.6f
+    val b = r * 0.42f
+    fun pt(th: Float): Offset {
+        val x = a * cos(th)
+        val y = b * sin(th)
+        return Offset(c.x + x * cos(tilt) - y * sin(tilt), c.y + x * sin(tilt) + y * cos(tilt))
+    }
+    fun ringPass(front: Boolean) {
+        val path = Path()
+        val steps = 48
+        for (i in 0..steps) {
+            val th = (if (front) 0f else PI.toFloat()) + PI.toFloat() * i / steps
+            val p = pt(th)
+            if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
+        }
+        drawPath(path, Cyan.copy(alpha = (if (front) 0.55f else 0.25f) * dim), style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+        val base = ringDeg * PI.toFloat() / 180f
+        for (k in 0..2) {
+            val head = base + k * 2.0944f
+            for (j in 0..14) {
+                val th = head - j * 0.07f
+                if ((sin(th) > 0f) == front) {
+                    val rad = (3.6f - j * 0.17f).coerceAtLeast(0.8f)
+                    drawCircle(Color(0xFFBFF4FF).copy(alpha = (1f - j / 15f) * 0.9f * dim), rad.dp.toPx(), pt(th))
+                }
+            }
+        }
+    }
+    ringPass(false)
+
+    // کره شیشه‌ای
+    drawCircle(
+        Brush.radialGradient(
+            listOf(Color(0xFFD9F7FF).copy(alpha = 0.95f * dim), Color(0xFF58B8FF).copy(alpha = 0.75f * dim), Color(0xFF2146C8).copy(alpha = 0.85f * dim)),
+            center = Offset(c.x - r * 0.3f, c.y - r * 0.35f), radius = r * 1.35f
+        ),
+        radius = r, center = c
+    )
+    drawCircle(Color(0xFFBFF0FF).copy(alpha = 0.6f * dim), r, c, style = Stroke(2.dp.toPx()))
+    drawOval(Color.White.copy(alpha = 0.35f * dim), Offset(c.x - r * 0.62f, c.y - r * 0.8f), Size(r * 0.7f, r * 0.34f))
+
+    // چهره
+    val sway = sin(t * 0.9f) * r * 0.05f + shake * r * 0.03f
+    val fx = c.x + sway
+    val faceC = Color(0xFFF2FDFF)
+    val sw = 3.6.dp.toPx()
+    val blinking = (t % 4.2f) in 3.95f..4.1f
+    val eyeY = c.y - r * 0.05f
+    val eyeDx = r * 0.36f
+    val ew = r * 0.30f
+    val look = if (status == Status.THINKING) sin(t * 3f) * r * 0.07f else 0f
+    for (side in intArrayOf(-1, 1)) {
+        val ex = fx + side * eyeDx + look
+        when {
+            off || blinking -> drawLine(faceC.copy(alpha = if (off) 0.6f else 1f), Offset(ex - ew / 2f, eyeY), Offset(ex + ew / 2f, eyeY), sw, StrokeCap.Round)
+            status == Status.ERROR -> drawArc(faceC, 20f, 140f, false, Offset(ex - ew / 2f, eyeY - ew * 0.1f), Size(ew, ew * 0.7f), style = Stroke(sw, cap = StrokeCap.Round))
+            else -> drawArc(faceC, 200f, 140f, false, Offset(ex - ew / 2f, eyeY - ew * 0.35f), Size(ew, ew * (0.8f + 0.25f * boost)), style = Stroke(sw, cap = StrokeCap.Round))
+        }
+        drawCircle(Color(0xFFFF8FD8).copy(alpha = (0.2f + 0.3f * boost) * dim), r * 0.09f, Offset(fx + side * r * 0.52f + look, c.y + r * 0.14f))
+    }
+    val mc = Offset(fx, c.y + r * 0.28f)
+    val mouthColor = Color(0xFFFFC857).copy(alpha = dim)
+    val happy = ((when (status) {
+        Status.LISTENING, Status.AWAKE -> 0.7f
+        Status.THINKING -> 0.4f
+        Status.SPEAKING -> 0.9f
+        else -> 0.3f
+    }) + boost * 0.4f).coerceIn(0f, 1f)
+    when {
+        status == Status.SPEAKING -> {
+            val open = (0.05f + 0.14f * ((sin(t * 22f) + 1f) / 2f)) * r
+            drawOval(mouthColor, Offset(mc.x - r * 0.14f, mc.y - open / 2f), Size(r * 0.28f, open))
+        }
+        status == Status.ERROR -> drawArc(mouthColor, 210f, 120f, false, Offset(mc.x - r * 0.14f, mc.y), Size(r * 0.28f, r * 0.2f), style = Stroke(sw, cap = StrokeCap.Round))
+        off -> drawLine(mouthColor, Offset(mc.x - r * 0.08f, mc.y), Offset(mc.x + r * 0.08f, mc.y), sw, StrokeCap.Round)
+        else -> {
+            val mw = r * (0.22f + 0.20f * happy)
+            drawArc(mouthColor, 20f, 140f, false, Offset(mc.x - mw / 2f, mc.y - mw * 0.35f), Size(mw, mw * 0.8f), style = Stroke(sw, cap = StrokeCap.Round))
+        }
+    }
+
+    ringPass(true)
+
+    // جرقه‌های «فهمیدم»
+    if (boost > 0.05f) {
+        for (k in 0..3) {
+            val ang = k * 1.5708f + t * 1.5f
+            val p = Offset(c.x + cos(ang) * r * 1.25f, c.y + sin(ang) * r * 1.1f)
+            val s = 8.dp.toPx() * boost
+            val col = Color(0xFFFFE9A8).copy(alpha = boost)
+            drawLine(col, Offset(p.x - s, p.y), Offset(p.x + s, p.y), 2.dp.toPx(), StrokeCap.Round)
+            drawLine(col, Offset(p.x, p.y - s), Offset(p.x, p.y + s), 2.dp.toPx(), StrokeCap.Round)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- میکروفون و موج صدا
+@Composable
+fun MicArea(status: Status, clock: State<Float>, onClick: () -> Unit) {
+    val amp = when (status) {
+        Status.OFF -> 0.06f
+        Status.LISTENING -> 0.22f
+        Status.AWAKE -> 0.7f
+        Status.THINKING -> 0.4f
+        Status.SPEAKING -> 0.95f
+        else -> 0.1f
+    }
+    Box(Modifier.fillMaxWidth().height(130.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val t = clock.value
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            for (side in intArrayOf(-1, 1)) for (i in 0 until 14) {
+                val x = cx + side * (62.dp.toPx() + i * 11.dp.toPx())
+                val fall = 1f - i / 16f
+                val hgt = 6.dp.toPx() + size.height * 0.55f * amp * fall * (0.35f + 0.65f * abs(sin(t * 5f + i * 0.8f + (if (side > 0) 0f else 1.3f))))
+                drawLine(Cyan.copy(alpha = 0.25f + 0.6f * fall), Offset(x, cy - hgt / 2f), Offset(x, cy + hgt / 2f), 3.dp.toPx(), StrokeCap.Round)
+            }
+        }
+        Box(
+            Modifier.size(92.dp).clip(CircleShape)
+                .background(Brush.radialGradient(listOf(Cyan.copy(alpha = 0.35f), Color(0xFF0A2A6B).copy(alpha = 0.6f))), CircleShape)
+                .border(2.dp, Cyan.copy(alpha = 0.9f), CircleShape)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) { HoloIcon(IconKind.MIC, Color(0xFFEAFBFF), 40.dp) }
+    }
+}
+
+// ---------------------------------------------------------------- صفحه اصلی
+@Composable
+fun HomeScreen(clock: State<Float>, onChat: () -> Unit, onSettings: () -> Unit) {
     val ctx = LocalContext.current
-    val src = remember { MutableInteractionSource() }
     val status by JarvisState.status.collectAsState()
     val log by JarvisState.log.collectAsState()
     val ttsOk by JarvisState.ttsOk.collectAsState()
     val voice by JarvisState.voice.collectAsState()
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
-    val color = when (status) {
-        Status.AWAKE -> Color(0xFFFFB300); Status.SPEAKING -> Color(0xFF69F0AE)
-        Status.THINKING -> Color(0xFFB388FF); Status.ERROR -> Color(0xFFFF5252)
-        Status.OFF -> Color(0xFF546E7A); else -> Color(0xFF00E5FF)
+    var hint by remember { mutableStateOf("") }
+    LaunchedEffect(hint) { if (hint.isNotEmpty()) { delay(2200); hint = "" } }
+    val on = status != Status.OFF
+
+    fun togglePower() {
+        perm.launch(PERMS)
+        val i = Intent(ctx, JarvisService::class.java)
+        if (on) ctx.stopService(i) else ctx.startForegroundService(i)
     }
-    val t = rememberInfiniteTransition(label = "o")
-    val pulse by t.animateFloat(0.92f, 1.08f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "p")
-    val spin by t.animateFloat(0f, 360f, infiniteRepeatable(tween(6000, easing = LinearEasing)), label = "s")
+    fun talk() {
+        if (!on) togglePower()
+        else if (JarvisState.status.value == Status.SPEAKING) JarvisState.stopRequest = true
+        else JarvisState.wakeRequest = true
+    }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Spacer(Modifier.height(8.dp))
-        Text("دستیار گوشی", fontSize = 26.sp, color = color)
-        Spacer(Modifier.height(20.dp))
-        Canvas(Modifier.size(240.dp).clickable(interactionSource = src, indication = null) {
-            if (JarvisState.status.value == Status.SPEAKING) JarvisState.stopRequest = true
-            else if (JarvisState.status.value != Status.OFF) JarvisState.wakeRequest = true
-        }) {
-            val c = center; val r = size.minDimension / 2
-            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = .9f), color.copy(alpha = .05f)), c, r * pulse), r * .6f * pulse, c)
-            drawCircle(color, r * .62f * pulse, c, style = Stroke(3f))
-            for (i in 0 until 3) {
-                val rr = r * (.75f + i * .12f)
-                drawArc(color.copy(alpha = .8f - i * .2f), spin * (if (i % 2 == 0) 1 else -1) + i * 40, 90f, false,
-                    Offset(c.x - rr, c.y - rr), Size(rr * 2, rr * 2), style = Stroke(4f))
-            }
+    val bubble = when {
+        hint.isNotEmpty() -> hint
+        status == Status.OFF -> "برای شروع، دکمه روشن را بزن"
+        log.isBlank() -> "سلام! چطور کمک کنم؟"
+        else -> log
+    }
+
+    Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 18.dp)) {
+        Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically) {
+            RoundBtn(IconKind.GEAR, 1f, onSettings)
+            Text("دستیار", Modifier.weight(1f), color = Ink, fontSize = 24.sp, textAlign = TextAlign.Center)
+            RoundBtn(IconKind.USER, 0.5f) { hint = "پروفایل به‌زودی اضافه می‌شود" }
         }
-        Spacer(Modifier.height(16.dp))
-        Text(statusText(status), color = Color.White, fontSize = 17.sp, textAlign = TextAlign.Center)
+        Avatar(status, clock, Modifier.weight(1f).fillMaxWidth()) { talk() }
+        SpeechBubble(bubble, Modifier.fillMaxWidth())
         Spacer(Modifier.height(6.dp))
-        Text(log, color = Color(0xFF90A4AE), fontSize = 14.sp, textAlign = TextAlign.Center, maxLines = 5)
-        Spacer(Modifier.height(4.dp))
-        Text("صدا: " + voice, color = Color(0xFF546E7A), fontSize = 12.sp)
-        Spacer(Modifier.height(12.dp))
-
-        val on = status != Status.OFF
-        Button(
-            onClick = {
-                perm.launch(PERMS)
-                val i = Intent(ctx, JarvisService::class.java)
-                if (on) ctx.stopService(i) else ctx.startForegroundService(i)
-            },
-            modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = Color.Black)
-        ) { Text(if (on) "خاموش کردن" else "فعال کردن", fontSize = 18.sp) }
-
+        Text(
+            statusText(status) + (if (voice.isNotEmpty()) "  •  " + voice else ""),
+            color = Color(0xFF7FA8C8), fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
+        )
         if (ttsOk == false) {
-            Spacer(Modifier.height(12.dp))
-            Column(Modifier.fillMaxWidth().background(Color(0xFF3A1F1F), RoundedCornerShape(12.dp)).padding(12.dp)) {
-                Text("صدای فارسی روی گوشی نیست. برنامه SherpaTTS را از F-Droid نصب کن و صدای فارسی را داخلش دانلود کن، یا آخرین نسخه دستیار را نصب کن.",
-                    color = Color.White, fontSize = 13.sp)
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SmallBtn("نصب SherpaTTS (F-Droid)") {
-                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://f-droid.org/packages/org.woheller69.ttsengine/")))
-                    }
-                    SmallBtn("تنظیمات تبدیل متن به گفتار") {
-                        try { ctx.startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
-                        catch (e: Exception) { ctx.startActivity(Intent(Settings.ACTION_SETTINGS)) }
-                    }
-                }
+            Text(
+                "صدای فارسی روی گوشی نیست؛ برای راهنما ضربه بزن", color = Color(0xFFFFC857), fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().clickable {
+                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://f-droid.org/packages/org.woheller69.ttsengine/")))
+                }.padding(top = 4.dp)
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            GlassTile(Modifier.weight(1f), true, "مکالمه", onChat) { HoloIcon(IconKind.CHAT, Cyan, 30.dp) }
+            GlassTile(Modifier.weight(1f), false, "پیام‌ها", { hint = "بخش پیام‌ها به‌زودی اضافه می‌شود" }) { HoloIcon(IconKind.MSG, Cyan, 30.dp) }
+            GlassTile(Modifier.weight(1f), false, "یادآورها", { hint = "بخش یادآورها به‌زودی اضافه می‌شود" }) { HoloIcon(IconKind.BELL, Cyan, 30.dp) }
+            GlassTile(Modifier.weight(1f), on, "", { togglePower() }) {
+                HoloIcon(IconKind.POWER, if (on) Cyan else Color(0xFF7FA8C8), 34.dp)
             }
         }
-        Spacer(Modifier.height(14.dp))
-        Text("برای انتخاب صدای زن یا مرد و دسترسی‌ها، از ⚙️ بالای صفحه استفاده کن", color = Color(0xFF546E7A), fontSize = 12.sp, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(24.dp))
+        MicArea(status, clock) { talk() }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+fun ScreenFrame(title: String, onBack: () -> Unit, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = onBack, shape = RoundedCornerShape(14.dp)) { Text("بازگشت") }
+            Text(title, Modifier.weight(1f), color = Ink, fontSize = 20.sp, textAlign = TextAlign.Center)
+            Spacer(Modifier.width(88.dp))
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+    }
+}
+
+@Composable
+fun Root() {
+    var screen by remember { mutableStateOf(0) }
+    BackHandler(enabled = screen != 0) { screen = 0 }
+    val clock = rememberClock()
+    Box(Modifier.fillMaxSize()) {
+        HoloBackground(clock)
+        when (screen) {
+            0 -> HomeScreen(clock, { screen = 1 }, { screen = 2 })
+            1 -> ScreenFrame("مکالمه", { screen = 0 }) { ChatTab() }
+            else -> ScreenFrame("تنظیمات", { screen = 0 }) { SettingsTab() }
+        }
     }
 }
 

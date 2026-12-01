@@ -13,6 +13,8 @@ object JarvisState {
     val ttsOk = MutableStateFlow<Boolean?>(null)
     val voice = MutableStateFlow("")
     val femaleOk = MutableStateFlow<Boolean?>(null)
+    val understood = MutableStateFlow(0L)   // زمان آخرین دستور فهمیده‌شده
+    val confused = MutableStateFlow(0L)     // زمان آخرین «متوجه نشدم»
     @Volatile var sayRequest: String? = null
     @Volatile var wakeRequest = false
     @Volatile var stopRequest = false
