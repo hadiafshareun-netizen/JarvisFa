@@ -62,7 +62,7 @@ object Web {
             if (hits.isNotEmpty()) {
                 val best = hits.maxByOrNull { h -> w.count { Fa.norm(h.second + " " + h.first).contains(it) } } ?: hits[0]
                 val txt = if (best.second.isNotBlank()) best.second else best.first
-                return sentences(txt, 3) + " . این را از جستجوی وب پیدا کردم"
+                return sentences(txt, 6) + " . این را از جستجوی وب پیدا کردم"
             }
         } catch (e: Exception) { }
         return "نتوانستم پاسخی پیدا کنم. شاید اینترنت یا فیلترشکن مشکل دارد"
@@ -79,7 +79,7 @@ object Web {
         val sum = JSONObject(get("https://fa.wikipedia.org/api/rest_v1/page/summary/" + enc(title.replace(' ', '_'))))
         val ex = sum.optString("extract")
         if (ex.isBlank()) return null
-        return title + ": " + sentences(ex, 2)
+        return title + ": " + sentences(ex, 8)
     }
 
     private fun duck(q: String): List<Pair<String, String>> {

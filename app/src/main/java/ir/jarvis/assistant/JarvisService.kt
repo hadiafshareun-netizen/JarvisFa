@@ -36,8 +36,11 @@ class JarvisService : Service() {
     private fun loop() {
         try {
             JarvisState.status.value = Status.LOADING
+            val eco = AppPrefs.eco(this)
             val model = Model(ModelLoader.prepare(this).path)
-            val rec = Recognizer(model, 16000f)
+            val full = Recognizer(model, 16000f)
+            // حالت کم‌مصرف: در بیکاری فقط کلمه «گوشی» شنیده می‌شود (رمزگشایی بسیار سبک)
+            val wakeRec: Recognizer? = if (eco) Recognizer(model, 16000f, "[\"گوشی\", \"[unk]\"]") else null
             val bufSize = maxOf(AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), 8192)
             val ar = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize)
@@ -45,8 +48,13 @@ class JarvisService : Service() {
             JarvisState.status.value = Status.LISTENING
             speaker.awaitReady(40_000)
             speaker.speak("دستیار گوشی آماده است")
-            val buf = ShortArray(1024)   // هر بار ۶۴ میلی‌ثانیه، برای واکنش سریع
+
+            val buf = ShortArray(1024)   // هر بار ۶۴ میلی‌ثانیه
+            val ring = ArrayDeque<ShortArray>()   // حدود ۱.۵ ثانیه صدای قبل از تشخیص «گوشی»
+            var cmdMode = false
+            var cmdStart = 0L
             var skipped = false
+
             while (running) {
                 if (JarvisState.stopRequest) { JarvisState.stopRequest = false; speaker.stop() }
                 JarvisState.sayRequest?.let { JarvisState.sayRequest = null; speaker.speak(it) }
@@ -54,12 +62,42 @@ class JarvisService : Service() {
                 val n = ar.read(buf, 0, buf.size)
                 if (n <= 0) continue
                 val now = System.currentTimeMillis()
-                if (speaker.speaking || busy || now < muteUntil) { skipped = true; continue }
-                if (skipped) { rec.reset(); skipped = false }
+                if (speaker.speaking || busy || now < muteUntil) { skipped = true; ring.clear(); cmdMode = false; continue }
+                if (skipped) { full.reset(); wakeRec?.reset(); skipped = false }
                 if (awakeUntil in 1 until Long.MAX_VALUE && now > awakeUntil) expire()
-                if (rec.acceptWaveForm(buf, n)) handle(JSONObject(rec.result).optString("text"))
+                val awake = awakeUntil != 0L && now <= awakeUntil
+
+                if (wakeRec == null || awake || cmdMode || Assistant.inDialog) {
+                    ring.clear()
+                    if (full.acceptWaveForm(buf, n)) {
+                        val wasCmd = cmdMode
+                        cmdMode = false
+                        handle(JSONObject(full.result).optString("text"), wasCmd)
+                    } else if (cmdMode && now - cmdStart > 8000) {
+                        cmdMode = false
+                        full.reset()
+                    }
+                } else {
+                    ring.addLast(buf.copyOf(n))
+                    while (ring.size > 24) ring.removeFirst()
+                    val txt = if (wakeRec.acceptWaveForm(buf, n)) JSONObject(wakeRec.result).optString("text")
+                    else JSONObject(wakeRec.partialResult).optString("partial")
+                    if (Persian.loose(txt).contains("گوشی")) {
+                        Chime.play()
+                        cmdMode = true
+                        cmdStart = now
+                        full.reset()
+                        wakeRec.reset()
+                        var finalTxt: String? = null
+                        for (c in ring) {
+                            if (full.acceptWaveForm(c, c.size)) finalTxt = JSONObject(full.result).optString("text")
+                        }
+                        ring.clear()
+                        if (finalTxt != null) { cmdMode = false; handle(finalTxt, true) }
+                    }
+                }
             }
-            ar.stop(); ar.release(); rec.close(); model.close()
+            ar.stop(); ar.release(); full.close(); wakeRec?.close(); model.close()
         } catch (e: Throwable) {
             JarvisState.status.value = Status.ERROR
             JarvisState.log.value = "خطا: ${e.message} (مدل را در assets/model-fa گذاشته‌ای؟)"
@@ -94,7 +132,8 @@ class JarvisService : Service() {
         }
     }
 
-    private fun handle(text: String) {
+    /** forced = کلمه «گوشی» قبلاً با تشخیص سبک شنیده شده و صدای بیدارشدن پخش شده است. */
+    private fun handle(text: String, forced: Boolean) {
         val t = Persian.normalize(text)
         if (t.isBlank()) return
         JarvisState.log.value = t
@@ -104,9 +143,11 @@ class JarvisService : Service() {
         val wi = lt.take(3).indexOfFirst { it == "گوشی" || it == "کوشی" }
         val awake = awakeUntil != 0L && now <= awakeUntil
         if (wi >= 0) {
-            beep()
+            if (!forced) beep()
             val cmd = tt.drop(wi + 1).joinToString(" ")
             if (cmd.isBlank()) askCommand() else execute(cmd, false)
+        } else if (forced) {
+            execute(t, false)
         } else if (awake) {
             execute(t, true)
         }

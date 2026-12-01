@@ -24,6 +24,9 @@ object Assistant {
     private var msgr: Messenger.App? = null
     private var text = ""
     private var pending = ""
+    private var lastAnswer = ""
+    private var lastRest: List<String> = emptyList()
+    private val history = ArrayDeque<Pair<String, String>>()
 
     val inDialog: Boolean get() = step != Step.NONE
 
@@ -85,6 +88,8 @@ object Assistant {
                 startCall(ctx, c)
             has("پیام", "پیامک") && has("بده", "بدید", "بفرست", "بفرستید", "بنویس", "ارسال") -> startMessage(ctx, c, raw)
             "اخبار" in toks || "خبر" in toks || "خبرها" in toks -> newsReply(ctx, c)
+            has("دوباره بگو", "تکرار کن", "چی گفتی", "چه گفتی") && lastAnswer.isNotBlank() -> Reply(lastAnswer.take(1500))
+            lastRest.isNotEmpty() && has("بیشتر", "ادامه بده", "ادامه مطلب", "توضیح بیشتر") -> more()
             has("صفحه") && has("بخون", "بخوان", "بخونی", "چی نوشته", "چیه") -> readScreen(ctx)
             has("باز کن", "بازکن", "باز کنید", "اجرا کن") -> Reply(Apps.open(ctx, appName(c)))
             has("چراغ", "فلاش") && has("روشن") -> { torch(ctx, true); Reply("چراغ روشن شد") }
@@ -107,7 +112,10 @@ object Assistant {
             has("حالت", "خوبی", "چطوری") -> Reply("خوبم، ممنون. شما چطورید؟")
             has("ممنون", "مرسی", "دستت درد نکنه") -> Reply("خواهش می‌کنم")
             isQuestion(c) -> webReply(ctx, searchQuery(c))
-            toks.size >= 3 -> { pending = searchQuery(c); step = Step.SEARCH; Reply("دستور را متوجه نشدم. می‌خواهی در اینترنت جستجو کنم؟", true) }
+            toks.size >= 3 -> {
+                if (LocalLlmLoader.get(ctx) != null) webReply(ctx, searchQuery(c))
+                else { pending = searchQuery(c); step = Step.SEARCH; Reply("دستور را متوجه نشدم. می‌خواهی در اینترنت جستجو کنم؟", true) }
+            }
             else -> Reply("متوجه نشدم، دوباره بگو")
         }
     }
@@ -132,14 +140,46 @@ object Assistant {
         return tokens(c).filter { it !in stop }.joinToString(" ")
     }
 
-    private fun webReply(ctx: Context, q: String): Reply =
-        if (!Net.online(ctx)) Reply("اینترنت وصل نیست") else Reply(Web.answer(q))
+    private fun remember(q: String, a: String) {
+        history.addLast("user" to q)
+        history.addLast("assistant" to a.take(400))
+        while (history.size > 8) history.removeFirst()
+    }
+
+    /** پاسخ طولانی را تکه‌تکه می‌گوید و بقیه را برای «بیشتر بگو» نگه می‌دارد. */
+    private fun speakLong(full: String): Reply {
+        val s = full.split(Regex("(?<=[.؟!])\\s+")).filter { it.isNotBlank() }
+        lastAnswer = full
+        if (s.size <= 3) { lastRest = emptyList(); return Reply(full) }
+        lastRest = s.drop(3)
+        return Reply(s.take(3).joinToString(" ") + " . اگر بخواهی بیشتر بگویم، بگو بیشتر")
+    }
+
+    private fun more(): Reply {
+        val next = lastRest.take(3)
+        lastRest = lastRest.drop(3)
+        return Reply(next.joinToString(" ") + if (lastRest.isNotEmpty()) " . بازهم بگویم؟" else "")
+    }
+
+    private fun webReply(ctx: Context, q: String): Reply {
+        val ai = LocalLlmLoader.get(ctx)
+        if (ai != null) {
+            val a = try { ai.chat(history.toList(), q) } catch (e: Throwable) { null }
+            if (!a.isNullOrBlank()) { remember(q, a); return speakLong(a) }
+        }
+        if (!Net.online(ctx)) return Reply("اینترنت وصل نیست")
+        val a = Web.answer(q)
+        remember(q, a)
+        return speakLong(a)
+    }
 
     private fun newsReply(ctx: Context, c: String): Reply {
         if (!Net.online(ctx)) return Reply("اینترنت وصل نیست")
         val topic = tokens(c).filter { it !in set("اخبار", "خبر", "خبرها", "رو", "را", "برام", "بخون", "بخوان", "امروز", "بگو", "لطفا", "من", "برای", "درباره", "از", "مهم", "مهمترین", "روز") }
             .joinToString(" ")
-        return Reply(Web.news(topic))
+        val n = Web.news(topic)
+        lastAnswer = n; lastRest = emptyList()
+        return Reply(n)
     }
 
     private fun readScreen(ctx: Context): Reply {

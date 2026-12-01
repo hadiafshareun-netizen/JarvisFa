@@ -177,6 +177,7 @@ fun SettingsTab() {
     var female by remember { mutableStateOf(AppPrefs.female(ctx)) }
     val femaleOk by JarvisState.femaleOk.collectAsState()
     val sample = "سلام، من دستیار گوشی هستم. این صدای من است."
+    var eco by remember { mutableStateOf(AppPrefs.eco(ctx)) }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
@@ -203,6 +204,17 @@ fun SettingsTab() {
                 else "با انتخاب هر صدا یک نمونه پخش می‌شود (دستیار باید فعال باشد).",
                 color = Color(0xFF90A4AE), fontSize = 12.sp
             )
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Column(Modifier.fillMaxWidth().background(Color(0xFF0E1A26), RoundedCornerShape(14.dp)).padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("حالت کم‌مصرف (تشخیص هوشمند «گوشی»)", color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Switch(checked = eco, onCheckedChange = { eco = it; AppPrefs.setEco(ctx, it) })
+            }
+            Spacer(Modifier.height(4.dp))
+            Text("باتری کمتر مصرف می‌شود و کمتر اشتباه بیدار می‌شود. برای اعمال، دستیار را خاموش و دوباره روشن کن.",
+                color = Color(0xFF90A4AE), fontSize = 12.sp)
         }
 
         Spacer(Modifier.height(16.dp))
@@ -232,6 +244,8 @@ fun SettingsTab() {
             }
             SmallBtn("اجازه مخاطبین، تماس و پیامک") { perm.launch(PERMS) }
         }
+        Spacer(Modifier.height(16.dp))
+        Text("دستیار گوشی - نسخه ۴.۰", color = Color(0xFF546E7A), fontSize = 12.sp)
         Spacer(Modifier.height(24.dp))
     }
 }
