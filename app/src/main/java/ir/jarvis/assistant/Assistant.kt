@@ -99,11 +99,24 @@ object Assistant {
             has("باتری", "شارژ") -> Reply(battery(ctx))
             has("خانه") && has("برو", "برگرد") -> Reply(global(AccessibilityService.GLOBAL_ACTION_HOME, "رفتم صفحه اصلی"))
             has("برگرد", "عقب") -> Reply(global(AccessibilityService.GLOBAL_ACTION_BACK, "برگشتم"))
-            has("بعدی") && has("اهنگ", "اهنگ", "موسیقی", "اهنگ") -> { Media.key(ctx, KeyEvent.KEYCODE_MEDIA_NEXT); Reply("آهنگ بعدی") }
-            has("قبلی") && has("اهنگ", "موسیقی") -> { Media.key(ctx, KeyEvent.KEYCODE_MEDIA_PREVIOUS); Reply("آهنگ قبلی") }
-            has("قطع", "توقف", "بایست", "پاز", "مکث") -> { Media.key(ctx, KeyEvent.KEYCODE_MEDIA_PAUSE); Reply("متوقف شد") }
-            has("ادامه") -> { Media.key(ctx, KeyEvent.KEYCODE_MEDIA_PLAY); Reply("ادامه می‌دهم") }
-            has("پخش", "اهنگ", "موسیقی", "موزیک") -> Reply(Media.play(ctx, musicQuery(c)))
+            has("دانلود") && Music.hasTrack() -> Reply(Music.download(ctx))
+            has("بعدی") && (has("اهنگ", "موسیقی") || Music.hasTrack()) -> {
+                if (Music.hasTrack()) Music.next() else Media.key(ctx, KeyEvent.KEYCODE_MEDIA_NEXT)
+                Reply("آهنگ بعدی")
+            }
+            has("قبلی") && (has("اهنگ", "موسیقی") || Music.hasTrack()) -> {
+                if (Music.hasTrack()) Music.prev() else Media.key(ctx, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+                Reply("آهنگ قبلی")
+            }
+            has("قطع", "توقف", "بایست", "پاز", "مکث") -> {
+                if (Music.hasTrack()) Music.pause() else Media.key(ctx, KeyEvent.KEYCODE_MEDIA_PAUSE)
+                Reply("متوقف شد")
+            }
+            has("ادامه") -> {
+                if (Music.hasTrack()) Music.resume() else Media.key(ctx, KeyEvent.KEYCODE_MEDIA_PLAY)
+                Reply("ادامه می‌دهم")
+            }
+            has("پخش", "اهنگ", "موسیقی", "موزیک") -> Reply(Music.playQuery(ctx, musicQuery(c)))
             has("تاریخ", "چندمه", "چندم") -> Reply(Fa.dateSpeech())
             has("ساعت") && has("چنده", "چند", "چیه", "بگو") -> Reply(Fa.nowSpeech())
             has("چه کارهایی", "چکار می", "کمک", "راهنما") -> Reply(HELP)

@@ -11,7 +11,7 @@ android {
         minSdk = 29
         targetSdk = 34
         versionCode = (project.findProperty("vc") as String?)?.toIntOrNull() ?: 4
-        versionName = "4.1"
+        versionName = "4.2"
         ndk { abiFilters += listOf("arm64-v8a") } // Poco X6 Pro
     }
     signingConfigs {

@@ -31,6 +31,8 @@ object AppPrefs {
     private fun sp(ctx: Context) = ctx.applicationContext.getSharedPreferences("assistant", Context.MODE_PRIVATE)
     fun female(ctx: Context): Boolean = sp(ctx).getBoolean("female", false)
     fun setFemale(ctx: Context, v: Boolean) { sp(ctx).edit().putBoolean("female", v).apply() }
+    fun site(ctx: Context): String = sp(ctx).getString("site", "") ?: ""
+    fun setSite(ctx: Context, v: String) { sp(ctx).edit().putString("site", v).apply() }
     fun eco(ctx: Context): Boolean = sp(ctx).getBoolean("eco", true)
     fun setEco(ctx: Context, v: Boolean) { sp(ctx).edit().putBoolean("eco", v).apply() }
 }

@@ -58,6 +58,7 @@ class JarvisService : Service() {
             while (running) {
                 if (JarvisState.stopRequest) { JarvisState.stopRequest = false; speaker.stop() }
                 JarvisState.sayRequest?.let { JarvisState.sayRequest = null; speaker.speak(it) }
+                JarvisState.status.value.let { st -> Music.duck(st == Status.AWAKE || st == Status.THINKING || st == Status.SPEAKING) }
                 if (JarvisState.wakeRequest) { JarvisState.wakeRequest = false; wakeUp() }
                 val n = ar.read(buf, 0, buf.size)
                 if (n <= 0) continue
@@ -190,6 +191,7 @@ class JarvisService : Service() {
     override fun onDestroy() {
         running = false
         if (::speaker.isInitialized) speaker.shutdown()
+        Music.stop()
         Assistant.cancel()
         ChatLog.clear()
         JarvisState.status.value = Status.OFF
