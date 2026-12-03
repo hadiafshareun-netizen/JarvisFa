@@ -41,11 +41,15 @@ object Fa {
             val m = n / 1_000_000; val r = n % 1_000_000
             words(m) + " میلیون" + (if (r == 0L) "" else " و " + words(r))
         }
+        n < 1_000_000_000_000L -> {
+            val b = n / 1_000_000_000; val r = n % 1_000_000_000
+            words(b) + " میلیارد" + (if (r == 0L) "" else " و " + words(r))
+        }
         else -> n.toString().map { ones[it - '0'] }.joinToString(" ")
     }
 
     private fun speakNum(d: String): String =
-        if (d.length <= 9) words(d.toLong()) else d.map { ones[it - '0'] }.joinToString(" ")
+        if (d.length <= 12) words(d.toLong()) else d.map { ones[it - '0'] }.joinToString(" ")
 
     /** همه اعداد را به حروف فارسی تبدیل می‌کند تا موتور گفتار درست بخواند. */
     fun speakable(text: String): String {
@@ -55,7 +59,9 @@ object Fa {
         return s
     }
 
-    fun timeSpeech(h24: Int, m: Int): String {
+    fun timeSpeech(h24: Int, m: Int): String = timeWords(h24, m) + " است"
+
+    fun timeWords(h24: Int, m: Int): String {
         val h12 = ((h24 + 11) % 12) + 1
         val period = when (h24) {
             in 5..11 -> "صبح"
@@ -70,7 +76,7 @@ object Fa {
             30 -> " و نیم"
             else -> " و " + words(m.toLong()) + " دقیقه"
         }
-        return "ساعت " + words(h12.toLong()) + minPart + " " + period + " است"
+        return "ساعت " + words(h12.toLong()) + minPart + " " + period
     }
 
     fun nowSpeech(): String {

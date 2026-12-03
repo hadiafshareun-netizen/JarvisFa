@@ -97,4 +97,28 @@ class ScreenReaderService : AccessibilityService() {
     }
 
     fun global(action: Int): Boolean = performGlobalAction(action)
+
+    /** پنل تنظیمات سریع را باز می‌کند و کاشی‌ای را که نامش شامل یکی از کلمات باشد می‌زند. */
+    fun toggleQuickTile(keys: List<String>): Boolean {
+        performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+        Thread.sleep(900)
+        val end = System.currentTimeMillis() + 4500
+        var done = false
+        while (System.currentTimeMillis() < end && !done) {
+            val roots = ArrayList<AccessibilityNodeInfo>()
+            try { windows.forEach { w -> w.root?.let { roots.add(it) } } } catch (e: Exception) { }
+            rootInActiveWindow?.let { roots.add(it) }
+            for (root in roots) {
+                val n = find(root, { x ->
+                    val t = ((x.contentDescription ?: x.text)?.toString() ?: "").lowercase()
+                    t.isNotEmpty() && keys.any { k -> t.contains(k.lowercase()) }
+                })
+                if (n != null && click(n)) { done = true; break }
+            }
+            if (!done) Thread.sleep(400)
+        }
+        Thread.sleep(400)
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        return done
+    }
 }

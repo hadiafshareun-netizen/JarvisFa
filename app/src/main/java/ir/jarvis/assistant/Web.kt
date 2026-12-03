@@ -11,7 +11,7 @@ import java.net.URLEncoder
 
 /** جستجو و تحقیق در وب. فقط چند دامنه مجاز و فقط HTTPS؛ خروجی فقط متن است و هیچ دستوری از وب اجرا نمی‌شود. */
 object Web {
-    private val allowed = setOf("fa.wikipedia.org", "html.duckduckgo.com", "feeds.bbci.co.uk", "news.google.com", "rss.dw.com")
+    private val allowed = setOf("fa.wikipedia.org", "html.duckduckgo.com", "feeds.bbci.co.uk", "news.google.com", "rss.dw.com", "call4.tgju.org", "call.tgju.org")
     private val stop = setOf("که", "این", "برای", "با", "از", "در", "را", "به", "و", "است", "شد", "شده", "می", "های", "ها",
         "یک", "بر", "تا", "هم", "آن", "ان", "یا", "کرد", "خود", "باید", "برخی", "درباره", "گفت", "کشور")
 
@@ -41,6 +41,8 @@ object Web {
             return out.toString("UTF-8")
         } finally { c.disconnect() }
     }
+
+    fun fetchText(url: String): String = get(url)
 
     private fun clean(s: String): String =
         Html.fromHtml(s, Html.FROM_HTML_MODE_LEGACY).toString().replace(Regex("\\s+"), " ").trim()

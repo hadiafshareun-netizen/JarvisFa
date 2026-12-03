@@ -12,7 +12,7 @@ import android.view.KeyEvent
 object Assistant {
     data class Reply(val say: String, val listen: Boolean = false)
 
-    private enum class Step { NONE, NAME, PICK, APP, SIM, CONFIRM, TEXT, REVIEW, SEARCH }
+    private enum class Step { NONE, NAME, PICK, APP, SIM, CONFIRM, TEXT, REVIEW, SEARCH, ALARM_TIME, ALARM_LABEL, ALARM_CONFIRM }
 
     private var step = Step.NONE
     private var isCall = false
@@ -24,6 +24,9 @@ object Assistant {
     private var msgr: Messenger.App? = null
     private var text = ""
     private var pending = ""
+    private var alH = 0
+    private var alM = 0
+    private val alLabel = StringBuilder()
     private var lastAnswer = ""
     private var lastRest: List<String> = emptyList()
     private val history = ArrayDeque<Pair<String, String>>()
@@ -35,6 +38,7 @@ object Assistant {
     private fun reset() {
         step = Step.NONE; isCall = false; confirmed = false; name = ""; cands = emptyList()
         contact = null; sim = null; msgr = null; text = ""; pending = ""
+        alH = 0; alM = 0; alLabel.setLength(0)
     }
 
     // ---------- واژه‌های ثابت (همه با Fa.norm یکدست) ----------
@@ -84,6 +88,24 @@ object Assistant {
         fun has(vararg w: String) = w.any { c.contains(Fa.norm(it)) }
         val toks = tokens(c)
         return when {
+            has("الارم", "هشدار", "بیدارم کن") && has("بزار", "بذار", "تنظیم", "بزن", "بزنید", "درست کن", "بگذار", "بیدارم کن") -> startAlarm(c)
+            toks.size >= 2 && toks[0] in set("برنامه", "اپ", "اپلیکیشن") -> Reply(Apps.open(ctx, toks.drop(1).joinToString("")))
+            toks.size >= 3 && toks[0] == Fa.norm("نرم") && toks[1] == Fa.norm("افزار") -> Reply(Apps.open(ctx, toks.drop(2).joinToString("")))
+            has("وای فای", "وایفای", "wifi") && has("خاموش") -> Reply(DeviceControl.set(ctx, DeviceControl.Toggle.WIFI, false))
+            has("وای فای", "وایفای", "wifi") && has("روشن", "فعال") -> Reply(DeviceControl.set(ctx, DeviceControl.Toggle.WIFI, true))
+            has("بلوتوث") && has("خاموش") -> Reply(DeviceControl.set(ctx, DeviceControl.Toggle.BLUETOOTH, false))
+            has("بلوتوث") && has("روشن", "فعال") -> Reply(DeviceControl.set(ctx, DeviceControl.Toggle.BLUETOOTH, true))
+            has("اینترنت همراه", "دیتا", "داده همراه", "اینترنت گوشی", "اینترنت") && has("خاموش") && toks.last() != Fa.norm("اینترنت") ->
+                Reply(DeviceControl.set(ctx, DeviceControl.Toggle.DATA, false))
+            has("اینترنت همراه", "دیتا", "داده همراه", "اینترنت گوشی", "اینترنت") && has("روشن", "فعال") && toks.last() != Fa.norm("اینترنت") ->
+                Reply(DeviceControl.set(ctx, DeviceControl.Toggle.DATA, true))
+            has("سایلنت", "بی صدا", "بیصدا", "صامت") && has("دربیار", "خارج", "برگردون", "غیرفعال", "صدادار") -> Reply(DeviceControl.silent(ctx, false))
+            has("سایلنت", "بی صدا", "بیصدا", "صامت") -> Reply(DeviceControl.silent(ctx, true))
+            has("صدادار") -> Reply(DeviceControl.silent(ctx, false))
+            has("قیمت") && has("دلار", "طلا", "سکه", "نقره", "ارز") -> pricesReply(ctx)
+            toks.size >= 3 && toks.last() == Fa.norm("اینترنت") -> internetReply(ctx, toks.dropLast(1).joinToString(" "))
+            has("خلاصه") && has("نمی خوام", "نمیخوام") && lastAnswer.isNotBlank() -> Reply(lastAnswer.take(3000))
+            has("کامل بگو", "کاملش") && lastAnswer.isNotBlank() -> Reply(lastAnswer.take(3000))
             (has("زنگ") && has("بزن", "بزنید", "بزنی")) || (has("تماس") && has("بگیر", "بگیرید", "بزن")) || has("تلفن بزن") ->
                 startCall(ctx, c)
             has("پیام", "پیامک") && has("بده", "بدید", "بفرست", "بفرستید", "بنویس", "ارسال") -> startMessage(ctx, c, raw)
@@ -133,8 +155,11 @@ object Assistant {
         }
     }
 
-    private const val HELP = "می‌توانم تماس بگیرم، پیامک و پیام در واتساپ، تلگرام، روبیکا و ایتا بفرستم، اخبار را خلاصه کنم، " +
-        "در اینترنت جستجو کنم، صفحه را بخوانم، برنامه باز کنم، موسیقی پخش کنم و چراغ و صدا را کنترل کنم"
+    private const val HELP = "من دستیار گوشی هستم و این کارها را بلدم. تماس گرفتن با انتخاب سیم کارت. فرستادن پیامک و پیام در واتساپ، تلگرام، روبیکا، ایتا و بله " +
+        "با خواندن متن قبل از ارسال. تنظیم آلارم و یادآوری. خواندن اخبار و قیمت دلار، طلا، سکه و نقره. " +
+        "پاسخ به سؤال‌ها از اینترنت، و اگر آخر جمله بگویی اینترنت، جستجو و خلاصه می‌کنم. " +
+        "پخش موسیقی با دانلود و کنترل پخش. خواندن صفحه گوشی. باز کردن برنامه‌ها، فقط بگو برنامه و اسمش. " +
+        "روشن و خاموش کردن وای‌فای، اینترنت همراه، بلوتوث و حالت بی‌صدا. چراغ قوه، صدا، باتری، ساعت و تاریخ."
 
     private fun isQuestion(c: String): Boolean = listOf("کیست", "چیست", "چیه", "کی بود", "کجاست", "چطور", "چگونه", "چرا",
         "چند", "کدام", "آیا", "جستجو", "سرچ", "بگرد", "توضیح بده", "درباره", "یعنی چی", "چی هست", "کی هست", "چی بود")
@@ -190,10 +215,51 @@ object Assistant {
         if (!Net.online(ctx)) return Reply("اینترنت وصل نیست")
         val topic = tokens(c).filter { it !in set("اخبار", "خبر", "خبرها", "رو", "را", "برام", "بخون", "بخوان", "امروز", "بگو", "لطفا", "من", "برای", "درباره", "از", "مهم", "مهمترین", "روز") }
             .joinToString(" ")
-        val n = Web.news(topic)
+        var n = Web.news(topic)
+        if (topic.isBlank()) {
+            val p = try { Prices.summary() } catch (e: Exception) { "" }
+            if (p.isNotBlank()) n += " . قیمت‌ها: " + p
+        }
         lastAnswer = n; lastRest = emptyList()
         return Reply(n)
     }
+
+    private fun sents(s: String): List<String> = s.split(Regex("(?<=[.؟!])\\s+")).filter { it.isNotBlank() }
+
+    /** سؤالی که آخرش «اینترنت» گفته شده: جستجو و جواب خلاصه. */
+    private fun internetReply(ctx: Context, q: String): Reply {
+        if (!Net.online(ctx)) return Reply("اینترنت وصل نیست")
+        val full = Web.answer(q)
+        remember(q, full)
+        lastAnswer = full; lastRest = emptyList()
+        val s = sents(full)
+        return Reply(if (s.size <= 2) full else s.take(2).joinToString(" ") + " . اگر کامل را می‌خواهی بگو خلاصه نمی‌خوام")
+    }
+
+    private fun pricesReply(ctx: Context): Reply {
+        if (!Net.online(ctx)) return Reply("اینترنت وصل نیست")
+        val p = try { Prices.summary() } catch (e: Exception) { "" }
+        return Reply(if (p.isBlank()) "قیمت‌ها در دسترس نبود. شاید فیلترشکن مشکل دارد" else p)
+    }
+
+    // ---------- آلارم ----------
+    private fun startAlarm(c: String): Reply {
+        reset()
+        val t = Alarms.parseTime(c)
+        if (t == null) { step = Step.ALARM_TIME; return Reply("ساعت چند تنظیم کنم؟", true) }
+        alH = t.first; alM = t.second; step = Step.ALARM_LABEL
+        return Reply("برای چی می‌خوای تنظیمش کنم؟", true)
+    }
+
+    private fun alarmConfirm(): Reply {
+        step = Step.ALARM_CONFIRM
+        val lab = alLabel.toString().trim()
+        return Reply("آلارم " + Fa.timeWords(alH, alM) + (if (lab.isNotEmpty()) " برای $lab" else "") + ". درسته؟", true)
+    }
+
+    /** اگر کاربر بعد از گفتن عنوان ساکت ماند، بدون گفتن «تمام» هم به مرحله تأیید می‌رویم. */
+    @Synchronized fun onTimeout(): Reply? =
+        if (step == Step.ALARM_LABEL && alLabel.isNotBlank()) alarmConfirm() else null
 
     private fun readScreen(ctx: Context): Reply {
         if (!Security.unlocked(ctx)) return Reply("گوشی قفل است. اول قفل را باز کن")
@@ -317,8 +383,8 @@ object Assistant {
     }
 
     private fun dialog(ctx: Context, c: String, raw: String): Reply {
-        if (step != Step.TEXT && isCancel(c)) { reset(); return Reply("باشه، لغو شد") }
-        if (step == Step.TEXT && tokens(c).size <= 2 && anyTok(c, CANCEL)) { reset(); return Reply("باشه، لغو شد") }
+        if (step != Step.TEXT && step != Step.ALARM_LABEL && isCancel(c)) { reset(); return Reply("باشه، لغو شد") }
+        if ((step == Step.TEXT || step == Step.ALARM_LABEL) && tokens(c).size <= 2 && anyTok(c, CANCEL)) { reset(); return Reply("باشه، لغو شد") }
         return when (step) {
             Step.NAME -> {
                 name = cleanName(c, if (isCall) CALL_NOISE else MSG_NOISE)
@@ -356,6 +422,28 @@ object Assistant {
             Step.SEARCH -> when {
                 anyTok(c, YES) -> { val q = pending; reset(); webReply(ctx, q) }
                 else -> { reset(); Reply("باشه") }
+            }
+            Step.ALARM_TIME -> {
+                val t = Alarms.parseTime(c)
+                if (t == null) Reply("متوجه ساعت نشدم. مثلاً بگو شش و چهل دقیقه بعد از ظهر", true)
+                else { alH = t.first; alM = t.second; step = Step.ALARM_LABEL; Reply("برای چی می‌خوای تنظیمش کنم؟", true) }
+            }
+            Step.ALARM_LABEL -> {
+                val done = "تمام" in tokens(c)
+                val part = Persian.normalize(raw).split(" ").filter { Fa.norm(it) != "تمام" }.joinToString(" ")
+                if (part.isNotBlank()) { if (alLabel.isNotEmpty()) alLabel.append(' '); alLabel.append(part) }
+                if (done) alarmConfirm() else Reply("", true)
+            }
+            Step.ALARM_CONFIRM -> when {
+                anyTok(c, NO) -> { reset(); Reply("باشه، آلارم لغو شد") }
+                anyTok(c, YES) -> {
+                    val lab = alLabel.toString().trim()
+                    val ok = Alarms.set(ctx, alH, alM, lab)
+                    if (ok) Alarms.add(ctx, Alarms.Reminder(alH, alM, lab, System.currentTimeMillis()))
+                    reset()
+                    Reply(if (ok) "آلارم تنظیم شد و به یادآوری‌ها اضافه شد" else "نتوانستم آلارم را تنظیم کنم")
+                }
+                else -> Reply("درسته یا نه؟", true)
             }
             Step.NONE -> Reply("")
         }

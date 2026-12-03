@@ -3,6 +3,7 @@ package ir.jarvis.assistant
 import android.Manifest
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
@@ -12,6 +13,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -38,6 +40,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -58,8 +61,11 @@ import kotlinx.coroutines.launch
 private val PERMS = arrayOf(
     Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS,
     Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE,
-    Manifest.permission.SEND_SMS, Manifest.permission.READ_PHONE_STATE
+    Manifest.permission.SEND_SMS, Manifest.permission.READ_PHONE_STATE, Manifest.permission.BLUETOOTH_CONNECT
 )
+
+// راه ارتباطی که در پنجره «تماس با ما» نشان داده می‌شود (خالی = هنوز تعیین نشده)
+private const val CONTACT = ""
 
 private val Cyan = Color(0xFF4FE3FF)
 private val Ink = Color(0xFFE6FAFF)
@@ -300,6 +306,19 @@ fun Avatar(status: Status, clock: State<Float>, singing: Boolean, modifier: Modi
             shake.animateTo(0f, tween(70))
         }
     }
+    var isRed by remember { mutableStateOf(false) }
+    LaunchedEffect(confusedAt) {
+        if (confusedAt > 0L && System.currentTimeMillis() - confusedAt < 2000) { isRed = true; delay(1700); isRed = false }
+    }
+    // رنگ گوی: آبی (آماده) ← نارنجی (منتظر دستور) ← سبز (در حال اجرا/پاسخ) ← قرمز (نفهمید)
+    val base = when {
+        isRed || status == Status.ERROR -> Color(0xFFFF4D4D)
+        status == Status.AWAKE -> Color(0xFFFFA726)
+        status == Status.THINKING || status == Status.SPEAKING -> Color(0xFF2ECC71)
+        status == Status.OFF -> Color(0xFF5B7A99)
+        else -> Color(0xFF2F8CFF)
+    }
+    val tint by animateColorAsState(base, tween(450), label = "tint")
     LaunchedEffect(Unit) {
         var last = withFrameNanos { it }
         while (true) {
@@ -309,11 +328,11 @@ fun Avatar(status: Status, clock: State<Float>, singing: Boolean, modifier: Modi
         }
     }
     Canvas(modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)) {
-        drawAvatar(clock.value, ring.value + spinExtra.value, status, boost.value, shake.value, singing)
+        drawAvatar(clock.value, ring.value + spinExtra.value, status, boost.value, shake.value, singing, tint)
     }
 }
 
-private fun DrawScope.drawAvatar(t: Float, ringDeg: Float, status: Status, boost: Float, shake: Float, singing: Boolean) {
+private fun DrawScope.drawAvatar(t: Float, ringDeg: Float, status: Status, boost: Float, shake: Float, singing: Boolean, tint: Color) {
     val w = size.width
     val h = size.height
     val r = minOf(w * 0.30f, h * 0.30f)
@@ -352,7 +371,7 @@ private fun DrawScope.drawAvatar(t: Float, ringDeg: Float, status: Status, boost
 
     // هاله
     drawCircle(
-        Brush.radialGradient(listOf(Color(0xFF3AA8FF).copy(alpha = (0.35f + 0.3f * boost) * dim), Color.Transparent), center = c, radius = r * 1.9f),
+        Brush.radialGradient(listOf(tint.copy(alpha = (0.35f + 0.3f * boost) * dim), Color.Transparent), center = c, radius = r * 1.9f),
         radius = r * 1.9f, center = c
     )
     if (singing) {
@@ -399,12 +418,12 @@ private fun DrawScope.drawAvatar(t: Float, ringDeg: Float, status: Status, boost
     // کره شیشه‌ای
     drawCircle(
         Brush.radialGradient(
-            listOf(Color(0xFFD9F7FF).copy(alpha = 0.95f * dim), Color(0xFF58B8FF).copy(alpha = 0.75f * dim), Color(0xFF2146C8).copy(alpha = 0.85f * dim)),
+            listOf(lerp(tint, Color.White, 0.8f).copy(alpha = 0.95f * dim), lerp(tint, Color.White, 0.25f).copy(alpha = 0.8f * dim), lerp(tint, Color.Black, 0.5f).copy(alpha = 0.88f * dim)),
             center = Offset(c.x - r * 0.3f, c.y - r * 0.35f), radius = r * 1.35f
         ),
         radius = r, center = c
     )
-    drawCircle(Color(0xFFBFF0FF).copy(alpha = 0.6f * dim), r, c, style = Stroke(2.dp.toPx()))
+    drawCircle(lerp(tint, Color.White, 0.6f).copy(alpha = 0.6f * dim), r, c, style = Stroke(2.dp.toPx()))
     drawOval(Color.White.copy(alpha = 0.35f * dim), Offset(c.x - r * 0.62f, c.y - r * 0.8f), Size(r * 0.7f, r * 0.34f))
 
     // چهره
@@ -576,7 +595,7 @@ fun PlayerBar(playing: Boolean, loading: Boolean, onPrev: () -> Unit, onToggle: 
 
 // ---------------------------------------------------------------- صفحه اصلی
 @Composable
-fun HomeScreen(clock: State<Float>, onChat: () -> Unit, onSettings: () -> Unit) {
+fun HomeScreen(clock: State<Float>, onChat: () -> Unit, onSettings: () -> Unit, onReminders: () -> Unit) {
     val ctx = LocalContext.current
     val status by JarvisState.status.collectAsState()
     val log by JarvisState.log.collectAsState()
@@ -588,21 +607,62 @@ fun HomeScreen(clock: State<Float>, onChat: () -> Unit, onSettings: () -> Unit) 
     val musicMsg by Music.message.collectAsState()
     val musicMode = track != null
     val singing = musicMode && isPlaying
-    val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
     var hint by remember { mutableStateOf("") }
+    var pendingStart by remember { mutableStateOf(false) }
+    var lastToggle by remember { mutableStateOf(0L) }
+    var showAbout by remember { mutableStateOf(false) }
     LaunchedEffect(musicMsg) { if (musicMsg.isNotEmpty()) { hint = musicMsg; Music.message.value = "" } }
     LaunchedEffect(hint) { if (hint.isNotEmpty()) { delay(2200); hint = "" } }
+    // اگر سرویس در واقع اجرا نیست ولی وضعیت قدیمی مانده، درست می‌شود
+    LaunchedEffect(Unit) { if (!JarvisService.alive && JarvisState.status.value != Status.OFF) JarvisState.status.value = Status.OFF }
     val on = status != Status.OFF
 
+    fun micOk() = ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    fun startSvc() {
+        try { ctx.startForegroundService(Intent(ctx, JarvisService::class.java)) }
+        catch (e: Exception) { hint = "روشن شدن ممکن نشد: " + (e.message ?: "") }
+    }
+    val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (pendingStart) {
+            pendingStart = false
+            if (micOk()) startSvc() else hint = "برای کار کردن دستیار، اجازه میکروفون لازم است"
+        }
+    }
     fun togglePower() {
-        perm.launch(PERMS)
-        val i = Intent(ctx, JarvisService::class.java)
-        if (on) ctx.stopService(i) else ctx.startForegroundService(i)
+        val now = System.currentTimeMillis()
+        if (now - lastToggle < 900) return
+        lastToggle = now
+        if (JarvisState.status.value != Status.OFF) {
+            ctx.stopService(Intent(ctx, JarvisService::class.java))
+            JarvisState.status.value = Status.OFF
+        } else if (!micOk()) {
+            pendingStart = true
+            perm.launch(PERMS)
+        } else startSvc()
     }
     fun talk() {
-        if (!on) togglePower()
-        else if (JarvisState.status.value == Status.SPEAKING) JarvisState.stopRequest = true
+        val st = JarvisState.status.value
+        if (st == Status.OFF) togglePower()
+        else if (st == Status.SPEAKING) JarvisState.stopRequest = true
         else JarvisState.wakeRequest = true
+    }
+
+    if (showAbout) {
+        val ver = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
+        AlertDialog(
+            onDismissRequest = { showAbout = false },
+            confirmButton = { TextButton(onClick = { showAbout = false }) { Text("بستن") } },
+            title = { Text("دستیار گوشی") },
+            text = {
+                Column {
+                    Text("نسخه: " + ver)
+                    Spacer(Modifier.height(10.dp))
+                    Text("تماس با ما", color = Cyan)
+                    Spacer(Modifier.height(4.dp))
+                    Text(if (CONTACT.isBlank()) "راه تماس هنوز اضافه نشده است." else CONTACT)
+                }
+            }
+        )
     }
 
     val bubble = when {
@@ -618,13 +678,13 @@ fun HomeScreen(clock: State<Float>, onChat: () -> Unit, onSettings: () -> Unit) 
         Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundBtn(IconKind.GEAR, 1f, onSettings)
             Text("دستیار", Modifier.weight(1f), color = Ink, fontSize = 24.sp, textAlign = TextAlign.Center)
-            RoundBtn(IconKind.USER, 0.5f) { hint = "پروفایل به‌زودی اضافه می‌شود" }
+            RoundBtn(IconKind.USER, 1f) { showAbout = true }
         }
         Avatar(status, clock, singing, Modifier.weight(1f).fillMaxWidth()) { if (musicMode) Music.stop() else talk() }
         SpeechBubble(bubble, Modifier.fillMaxWidth())
         Spacer(Modifier.height(6.dp))
         Text(
-            statusText(status) + (if (voice.isNotEmpty()) "  •  " + voice else ""),
+            (if (musicMode) "موسیقی فعال؛ برای دستور صوتی گوی را لمس کن" else statusText(status)) + (if (voice.isNotEmpty()) "  •  " + voice else ""),
             color = Color(0xFF7FA8C8), fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
         )
         if (ttsOk == false) {
@@ -646,12 +706,12 @@ fun HomeScreen(clock: State<Float>, onChat: () -> Unit, onSettings: () -> Unit) 
         } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             GlassTile(Modifier.weight(1f), true, "مکالمه", onChat) { HoloIcon(IconKind.CHAT, Cyan, 30.dp) }
             GlassTile(Modifier.weight(1f), false, "پیام‌ها", { hint = "بخش پیام‌ها به‌زودی اضافه می‌شود" }) { HoloIcon(IconKind.MSG, Cyan, 30.dp) }
-            GlassTile(Modifier.weight(1f), false, "یادآورها", { hint = "بخش یادآورها به‌زودی اضافه می‌شود" }) { HoloIcon(IconKind.BELL, Cyan, 30.dp) }
+            GlassTile(Modifier.weight(1f), false, "یادآوری‌ها", onReminders) { HoloIcon(IconKind.BELL, Cyan, 30.dp) }
             GlassTile(Modifier.weight(1f), on, "", { togglePower() }) {
                 HoloIcon(IconKind.POWER, if (on) Cyan else Color(0xFF7FA8C8), 34.dp)
             }
         }
-        MicArea(status, clock, isPlaying) { talk() }
+        MicArea(status, clock, isPlaying) { if (musicMode) hint = "برای دستور صوتی، گوی را لمس کن تا موسیقی قطع شود" else talk() }
         Spacer(Modifier.height(8.dp))
     }
 }
@@ -669,6 +729,39 @@ fun ScreenFrame(title: String, onBack: () -> Unit, content: @Composable () -> Un
 }
 
 @Composable
+fun RemindersScreen() {
+    val ctx = LocalContext.current
+    val list by Alarms.list.collectAsState()
+    LaunchedEffect(Unit) { Alarms.load(ctx) }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        if (list.isEmpty()) {
+            Text(
+                "هنوز یادآوری‌ای نداری. بگو: «گوشی، ساعت شش بعد از ظهر آلارم بزار»",
+                color = Color(0xFF90A4AE), fontSize = 14.sp, modifier = Modifier.padding(16.dp)
+            )
+        }
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(list) { r ->
+                Row(
+                    Modifier.fillMaxWidth().background(Color(0xFF0E1A26), RoundedCornerShape(14.dp)).padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(String.format("%02d:%02d", r.hour, r.minute), color = Cyan, fontSize = 22.sp)
+                        Text(if (r.label.isBlank()) "بدون عنوان" else r.label, color = Color.White, fontSize = 14.sp)
+                    }
+                    OutlinedButton(onClick = { Alarms.remove(ctx, r) }) { Text("حذف از فهرست", fontSize = 11.sp) }
+                }
+            }
+        }
+        Text(
+            "آلارم‌ها در برنامه ساعت گوشی تنظیم می‌شوند. حذف از اینجا فقط از این فهرست برمی‌دارد.",
+            color = Color(0xFF546E7A), fontSize = 11.sp, modifier = Modifier.padding(vertical = 10.dp)
+        )
+    }
+}
+
+@Composable
 fun Root() {
     var screen by remember { mutableStateOf(0) }
     BackHandler(enabled = screen != 0) { screen = 0 }
@@ -676,8 +769,9 @@ fun Root() {
     Box(Modifier.fillMaxSize()) {
         HoloBackground(clock)
         when (screen) {
-            0 -> HomeScreen(clock, { screen = 1 }, { screen = 2 })
+            0 -> HomeScreen(clock, { screen = 1 }, { screen = 2 }, { screen = 3 })
             1 -> ScreenFrame("مکالمه", { screen = 0 }) { ChatTab() }
+            3 -> ScreenFrame("یادآوری‌ها", { screen = 0 }) { RemindersScreen() }
             else -> ScreenFrame("تنظیمات", { screen = 0 }) { SettingsTab() }
         }
     }
@@ -692,6 +786,7 @@ fun SettingsTab() {
     val sample = "سلام، من دستیار گوشی هستم. این صدای من است."
     var eco by remember { mutableStateOf(AppPrefs.eco(ctx)) }
     var site by remember { mutableStateOf(AppPrefs.site(ctx)) }
+    var focus by remember { mutableStateOf(AppPrefs.focus(ctx)) }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
@@ -728,6 +823,17 @@ fun SettingsTab() {
             }
             Spacer(Modifier.height(4.dp))
             Text("باتری کمتر مصرف می‌شود و کمتر اشتباه بیدار می‌شود. برای اعمال، دستیار را خاموش و دوباره روشن کن.",
+                color = Color(0xFF90A4AE), fontSize = 12.sp)
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Column(Modifier.fillMaxWidth().background(Color(0xFF0E1A26), RoundedCornerShape(14.dp)).padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("تمرکز روی صدای نزدیک (حذف صدای اطراف)", color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Switch(checked = focus, onCheckedChange = { focus = it; AppPrefs.setFocus(ctx, it) })
+            }
+            Spacer(Modifier.height(4.dp))
+            Text("فقط صدایی که بلندتر و نزدیک‌تر از محیط است پذیرفته می‌شود. برای اعمال، دستیار را خاموش و روشن کن.",
                 color = Color(0xFF90A4AE), fontSize = 12.sp)
         }
 
@@ -771,8 +877,14 @@ fun SettingsTab() {
             }
             SmallBtn("اجازه مخاطبین، تماس و پیامک") { perm.launch(PERMS) }
         }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallBtn("دسترسی مزاحم نشوید (حالت بی‌صدا)") {
+                ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+            }
+        }
         Spacer(Modifier.height(16.dp))
-        Text("دستیار گوشی - نسخه ۴.۰", color = Color(0xFF546E7A), fontSize = 12.sp)
+        Text("دستیار گوشی", color = Color(0xFF546E7A), fontSize = 12.sp)
         Spacer(Modifier.height(24.dp))
     }
 }

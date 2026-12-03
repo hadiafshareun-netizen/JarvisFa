@@ -33,6 +33,10 @@ object AppPrefs {
     fun setFemale(ctx: Context, v: Boolean) { sp(ctx).edit().putBoolean("female", v).apply() }
     fun site(ctx: Context): String = sp(ctx).getString("site", "") ?: ""
     fun setSite(ctx: Context, v: String) { sp(ctx).edit().putString("site", v).apply() }
+    fun str(ctx: Context, k: String): String = sp(ctx).getString(k, "") ?: ""
+    fun setStr(ctx: Context, k: String, v: String) { sp(ctx).edit().putString(k, v).apply() }
+    fun focus(ctx: Context): Boolean = sp(ctx).getBoolean("focus", true)
+    fun setFocus(ctx: Context, v: Boolean) { sp(ctx).edit().putBoolean("focus", v).apply() }
     fun eco(ctx: Context): Boolean = sp(ctx).getBoolean("eco", true)
     fun setEco(ctx: Context, v: Boolean) { sp(ctx).edit().putBoolean("eco", v).apply() }
 }
