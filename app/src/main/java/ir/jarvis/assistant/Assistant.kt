@@ -77,6 +77,7 @@ object Assistant {
 
     // ---------- نقطه ورود ----------
     @Synchronized fun handle(ctx: Context, input: String): Reply {
+        if (AntiTheft.isStolen(ctx)) return Reply("")   // در حالت سرقت به هیچ دستوری عمل نمی‌کند
         val c = Fa.norm(input).replace(Regex("\\s+"), " ").trim()
         if (c.isEmpty()) return Reply("")
         return if (step != Step.NONE) dialog(ctx, c, input) else newCommand(ctx, c, input)

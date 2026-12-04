@@ -32,6 +32,7 @@ class JarvisService : Service() {
 
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
         if (i?.action == "STOP") { stopSelf(); return START_NOT_STICKY }
+        if (AntiTheft.isStolen(this)) { stopSelf(); return START_NOT_STICKY }
         val ch = "assistant"
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(ch, "دستیار گوشی", NotificationManager.IMPORTANCE_LOW))
@@ -90,6 +91,7 @@ class JarvisService : Service() {
 
             while (running) {
                 if (JarvisState.stopRequest) { JarvisState.stopRequest = false; speaker.stop() }
+                if (AntiTheft.isStolen(this)) { running = false; stopSelf(); break }
                 JarvisState.sayRequest?.let { JarvisState.sayRequest = null; speaker.speak(it) }
                 JarvisState.status.value.let { st -> Music.duck(st == Status.AWAKE || st == Status.THINKING || st == Status.SPEAKING) }
                 if (JarvisState.wakeRequest) {

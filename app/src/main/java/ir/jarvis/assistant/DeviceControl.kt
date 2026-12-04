@@ -17,7 +17,7 @@ object DeviceControl {
         DATA("اینترنت همراه", listOf("mobile data", "cellular", "اینترنت همراه", "داده همراه", "داده"))
     }
 
-    private fun state(ctx: Context, t: Toggle): Boolean? = try {
+    fun state(ctx: Context, t: Toggle): Boolean? = try {
         when (t) {
             Toggle.WIFI -> ctx.getSystemService(WifiManager::class.java)?.isWifiEnabled
             Toggle.BLUETOOTH -> ctx.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled

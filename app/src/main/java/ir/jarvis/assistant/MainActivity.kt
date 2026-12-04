@@ -1,12 +1,15 @@
 package ir.jarvis.assistant
 
 import android.Manifest
+import android.app.Activity
+import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
+import android.provider.ContactsContract
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -629,6 +632,7 @@ fun HomeScreen(clock: State<Float>, onChat: () -> Unit, onSettings: () -> Unit, 
         }
     }
     fun togglePower() {
+        if (AntiTheft.isStolen(ctx)) { hint = "گوشی در حالت ضد سرقت است"; return }
         val now = System.currentTimeMillis()
         if (now - lastToggle < 900) return
         lastToggle = now
@@ -641,6 +645,7 @@ fun HomeScreen(clock: State<Float>, onChat: () -> Unit, onSettings: () -> Unit, 
         } else startSvc()
     }
     fun talk() {
+        if (AntiTheft.isStolen(ctx)) { hint = "گوشی در حالت ضد سرقت است"; return }
         val st = JarvisState.status.value
         if (st == Status.OFF) togglePower()
         else if (st == Status.SPEAKING) JarvisState.stopRequest = true
@@ -762,6 +767,171 @@ fun RemindersScreen() {
 }
 
 @Composable
+fun InfoCard(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().background(Color(0xFF0E1A26), RoundedCornerShape(14.dp)).padding(12.dp), content = content)
+}
+
+@Composable
+fun StatusRow(label: String, ok: Boolean, action: String, onFix: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text((if (ok) "✅ " else "⬜ ") + label, color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        if (!ok) OutlinedButton(onClick = onFix, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) { Text(action, fontSize = 11.sp) }
+    }
+}
+
+@Composable
+fun AntiTheftScreen() {
+    val ctx = LocalContext.current
+    var tick by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { delay(1500); tick++ } }
+    val unusedTick = tick
+    var enabled by remember { mutableStateOf(AntiTheft.isEnabled(ctx)) }
+    var trig by remember { mutableStateOf(AntiTheft.triggerNumber(ctx)) }
+    var rep by remember { mutableStateOf(AntiTheft.reportNumber(ctx)) }
+    var codeIn by remember { mutableStateOf("") }
+    var msg by remember { mutableStateOf("") }
+    var pickFor by remember { mutableStateOf(0) }
+    val stolen = AntiTheft.isStolen(ctx)
+    val admin = AntiTheft.adminActive(ctx)
+    val sms = AntiTheft.hasSms(ctx)
+    val loc = AntiTheft.hasLocation(ctx)
+    val bg = AntiTheft.hasBackgroundLocation(ctx)
+    val exact = AntiTheft.canExactAlarm(ctx)
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val uri = res.data?.data
+        if (res.resultCode == Activity.RESULT_OK && uri != null) {
+            val num = try {
+                ctx.contentResolver.query(uri, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null)
+                    ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            } catch (e: Exception) { null }
+            if (num != null) {
+                if (pickFor == 1) { trig = num; AntiTheft.setTriggerNumber(ctx, num) }
+                else { rep = num; AntiTheft.setReportNumber(ctx, num) }
+            }
+        }
+    }
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+    fun pick(which: Int) {
+        pickFor = which
+        picker.launch(Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI))
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+        InfoCard {
+            Text("چطور کار می‌کند", color = Cyan, fontSize = 14.sp)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "وقتی از «شماره فرستنده» پیامکی شامل کد هشت‌رقمی زیر برسد، گوشی قفل می‌شود، دستیار تلاش می‌کند موقعیت مکانی و اینترنت را روشن کند " +
+                    "و تقریباً هر ۵ دقیقه موقعیت را با پیامک برای «شماره دریافت موقعیت» می‌فرستد. در این حالت دستیار هیچ دستوری را اجرا نمی‌کند. " +
+                    "برای پایان، همان شخص پیامکِ «پیدا شد» را همراه کد می‌فرستد. برای گوشی حتماً رمز یا الگوی قفل بگذار.",
+                color = Color(0xFFB8D4E8), fontSize = 12.sp
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        InfoCard {
+            Text("کد هشت‌رقمی این گوشی (همیشگی)", color = Color.White, fontSize = 13.sp)
+            Text(AntiTheft.deviceCode(ctx), color = Color(0xFFFFC857), fontSize = 30.sp, letterSpacing = 4.sp)
+            Text("این کد را جایی امن یادداشت کن و به شخص مورد اعتماد بده.", color = Color(0xFF90A4AE), fontSize = 12.sp)
+        }
+        Spacer(Modifier.height(10.dp))
+        InfoCard {
+            Text("شماره‌ها", color = Color.White, fontSize = 13.sp)
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = trig, onValueChange = { trig = it; AntiTheft.setTriggerNumber(ctx, it) }, singleLine = true, readOnly = enabled,
+                label = { Text("شماره فرستنده کد (مخاطب اول)", fontSize = 12.sp) }, modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedButton(onClick = { pick(1) }, enabled = !enabled) { Text("انتخاب از مخاطبین", fontSize = 11.sp) }
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = rep, onValueChange = { rep = it; AntiTheft.setReportNumber(ctx, it) }, singleLine = true, readOnly = enabled,
+                label = { Text("شماره دریافت موقعیت (مخاطب دوم)", fontSize = 12.sp) }, modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedButton(onClick = { pick(2) }, enabled = !enabled) { Text("انتخاب از مخاطبین", fontSize = 11.sp) }
+        }
+        Spacer(Modifier.height(10.dp))
+        InfoCard {
+            Text("مجوزهای لازم (یک بار)", color = Color.White, fontSize = 13.sp)
+            StatusRow("مدیر دستگاه (برای قفل کردن)", admin, "فعال‌سازی") {
+                ctx.startActivity(
+                    Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                        .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, ComponentName(ctx, AdminReceiver::class.java))
+                        .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "برای قفل کردن گوشی هنگام سرقت لازم است")
+                )
+            }
+            StatusRow("دریافت و ارسال پیامک", sms, "اجازه") {
+                permLauncher.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS))
+            }
+            StatusRow("موقعیت مکانی", loc, "اجازه") {
+                permLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            }
+            StatusRow("موقعیت در پس‌زمینه (گزینه همیشه مجاز)", bg, "اجازه") {
+                if (!loc) msg = "اول اجازه موقعیت مکانی را بده"
+                else permLauncher.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+            }
+            StatusRow("زنگ دقیق (برای ارسال هر ۵ دقیقه)", exact, "اجازه") {
+                ctx.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + ctx.packageName)))
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        InfoCard {
+            if (stolen) {
+                Text("گوشی در حالت سرقت است و ردیابی فعال است.", color = Color(0xFFFF6B6B), fontSize = 14.sp)
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = codeIn, onValueChange = { codeIn = it }, singleLine = true,
+                    label = { Text("کد هشت‌رقمی", fontSize = 12.sp) }, modifier = Modifier.fillMaxWidth()
+                )
+                Button(onClick = {
+                    msg = if (AntiTheft.foundWithCode(ctx, codeIn)) "ردیابی متوقف شد" else "کد اشتباه است"
+                }) { Text("پیدا شد (پایان ردیابی)") }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("فعال‌سازی ضد سرقت", color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Switch(checked = enabled, onCheckedChange = { want ->
+                        if (want) {
+                            val problems = listOfNotNull(
+                                if (trig.isBlank()) "شماره فرستنده کد را وارد کن" else null,
+                                if (rep.isBlank()) "شماره دریافت موقعیت را وارد کن" else null,
+                                if (!admin) "دسترسی مدیر دستگاه را فعال کن" else null,
+                                if (!sms) "اجازه پیامک را بده" else null,
+                                if (!loc) "اجازه موقعیت مکانی را بده" else null
+                            )
+                            if (problems.isEmpty()) { enabled = true; AntiTheft.setEnabled(ctx, true); msg = "ضد سرقت فعال شد" }
+                            else msg = problems.joinToString("، ")
+                        } else {
+                            if (Fa.norm(codeIn).trim() == AntiTheft.deviceCode(ctx)) {
+                                enabled = false; AntiTheft.setEnabled(ctx, false); msg = "ضد سرقت خاموش شد"
+                            } else msg = "برای خاموش کردن، کد هشت‌رقمی را در کادر پایین وارد کن"
+                        }
+                    })
+                }
+                if (enabled) {
+                    OutlinedTextField(
+                        value = codeIn, onValueChange = { codeIn = it }, singleLine = true,
+                        label = { Text("کد هشت‌رقمی (فقط برای خاموش کردن)", fontSize = 12.sp) }, modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+            if (msg.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text(msg, color = Color(0xFFFFC857), fontSize = 12.sp)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        InfoCard {
+            Text(
+                "روشن شدن خودکار موقعیت مکانی بدون مجوز ویژه همیشه ممکن نیست؛ در آن صورت پیامک «نتوانستم موقعیت مکانی را روشن کنم» می‌آید. " +
+                    "برای روشن شدن خودکار، یک بار این دستور را با adb اجرا کن: adb shell pm grant ir.jarvis.assistant android.permission.WRITE_SECURE_SETTINGS",
+                color = Color(0xFF90A4AE), fontSize = 11.sp
+            )
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
 fun Root() {
     var screen by remember { mutableStateOf(0) }
     BackHandler(enabled = screen != 0) { screen = 0 }
@@ -772,13 +942,14 @@ fun Root() {
             0 -> HomeScreen(clock, { screen = 1 }, { screen = 2 }, { screen = 3 })
             1 -> ScreenFrame("مکالمه", { screen = 0 }) { ChatTab() }
             3 -> ScreenFrame("یادآوری‌ها", { screen = 0 }) { RemindersScreen() }
-            else -> ScreenFrame("تنظیمات", { screen = 0 }) { SettingsTab() }
+            4 -> ScreenFrame("ضد سرقت", { screen = 2 }) { AntiTheftScreen() }
+            else -> ScreenFrame("تنظیمات", { screen = 0 }) { SettingsTab { screen = 4 } }
         }
     }
 }
 
 @Composable
-fun SettingsTab() {
+fun SettingsTab(onAntiTheft: () -> Unit) {
     val ctx = LocalContext.current
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
     var female by remember { mutableStateOf(AppPrefs.female(ctx)) }
@@ -794,6 +965,8 @@ fun SettingsTab() {
     ) {
         Spacer(Modifier.height(8.dp))
         Text("تنظیمات", fontSize = 22.sp, color = Color.White)
+        Spacer(Modifier.height(12.dp))
+        Button(onClick = onAntiTheft, modifier = Modifier.fillMaxWidth()) { Text("🛡 ضد سرقت") }
         Spacer(Modifier.height(16.dp))
 
         Column(Modifier.fillMaxWidth().background(Color(0xFF0E1A26), RoundedCornerShape(14.dp)).padding(12.dp)) {
