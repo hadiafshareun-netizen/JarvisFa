@@ -33,6 +33,7 @@ class JarvisService : Service() {
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
         if (i?.action == "STOP") { stopSelf(); return START_NOT_STICKY }
         if (AntiTheft.isStolen(this)) { stopSelf(); return START_NOT_STICKY }
+        if (!Gate.isOpen()) { stopSelf(); return START_NOT_STICKY }   // بدون اینترنت و ساعت معتبر کار نمی‌کند
         val ch = "assistant"
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(ch, "دستیار گوشی", NotificationManager.IMPORTANCE_LOW))
@@ -41,7 +42,7 @@ class JarvisService : Service() {
         startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         if (!running) {
             running = true
-            speaker = Speaker(this)
+            speaker = SpeakerHolder.get(applicationContext)
             val prev = lastLoop
             // اگر نمونه قبلی هنوز در حال بستن میکروفون است، صبر می‌کنیم تا تداخل پیش نیاید
             lastLoop = thread(name = "assistant-loop") {
@@ -266,7 +267,7 @@ class JarvisService : Service() {
     override fun onDestroy() {
         running = false
         alive = false
-        if (::speaker.isInitialized) speaker.shutdown()
+        if (::speaker.isInitialized) speaker.stop()
         Music.stop()
         Assistant.cancel()
         ChatLog.clear()

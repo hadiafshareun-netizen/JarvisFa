@@ -622,6 +622,7 @@ fun HomeScreen(clock: State<Float>, onChat: () -> Unit, onSettings: () -> Unit, 
 
     fun micOk() = ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     fun startSvc() {
+        if (!Gate.isOpen()) { hint = "اینترنت لازم است"; Gate.check(ctx); return }
         try { ctx.startForegroundService(Intent(ctx, JarvisService::class.java)) }
         catch (e: Exception) { hint = "روشن شدن ممکن نشد: " + (e.message ?: "") }
     }
@@ -932,13 +933,42 @@ fun AntiTheftScreen() {
 }
 
 @Composable
+fun LockScreen(state: GateState, onRetry: () -> Unit) {
+    val ctx = LocalContext.current
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().padding(28.dp),
+        Arrangement.Center, Alignment.CenterHorizontally
+    ) {
+        if (state == GateState.CHECKING) {
+            CircularProgressIndicator(color = Cyan)
+            Spacer(Modifier.height(16.dp))
+            Text("در حال بررسی…", color = Ink, fontSize = 16.sp)
+        } else {
+            Text("برای استفاده از دستیار، اینترنت باید روشن باشد", color = Ink, fontSize = 18.sp, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(18.dp))
+            Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text("تلاش دوباره") }
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(onClick = {
+                try { ctx.startActivity(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)) }
+                catch (e: Exception) { ctx.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS)) }
+            }, modifier = Modifier.fillMaxWidth()) { Text("باز کردن تنظیمات اینترنت") }
+        }
+    }
+}
+
+@Composable
 fun Root() {
     var screen by remember { mutableStateOf(0) }
     BackHandler(enabled = screen != 0) { screen = 0 }
     val clock = rememberClock()
+    val ctx = LocalContext.current
+    val gate by Gate.state.collectAsState()
+    LaunchedEffect(Unit) { SpeakerHolder.get(ctx); Gate.check(ctx) }
     Box(Modifier.fillMaxSize()) {
         HoloBackground(clock)
-        when (screen) {
+        if (gate != GateState.OK) {
+            LockScreen(gate) { Gate.check(ctx) }
+        } else when (screen) {
             0 -> HomeScreen(clock, { screen = 1 }, { screen = 2 }, { screen = 3 })
             1 -> ScreenFrame("مکالمه", { screen = 0 }) { ChatTab() }
             3 -> ScreenFrame("یادآوری‌ها", { screen = 0 }) { RemindersScreen() }
