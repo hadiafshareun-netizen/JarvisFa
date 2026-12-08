@@ -80,7 +80,7 @@ object AntiTheft {
 
     private fun send(ctx: Context, to: String, text: String) {
         if (to.isBlank()) return
-        try { Telephony.sms(ctx, to, text, null) } catch (e: Exception) { }
+        try { Telephony.sms(ctx, to, text, Cfg.atSim(ctx).takeIf { it > 0 }) } catch (e: Exception) { }
     }
 
     // ---------- حالت سرقت ----------

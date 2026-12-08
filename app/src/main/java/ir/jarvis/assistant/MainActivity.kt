@@ -2,6 +2,7 @@ package ir.jarvis.assistant
 
 import android.Manifest
 import android.app.Activity
+import android.app.NotificationManager
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Intent
@@ -27,6 +28,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -49,6 +51,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -70,12 +73,15 @@ private val PERMS = arrayOf(
 // راه ارتباطی که در پنجره «تماس با ما» نشان داده می‌شود (خالی = هنوز تعیین نشده)
 private const val CONTACT = ""
 
+private val PERMS_FIRST = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+
 private val Cyan = Color(0xFF4FE3FF)
 private val Ink = Color(0xFFE6FAFF)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        DataUsage.init(applicationContext)
         setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 MaterialTheme(colorScheme = darkColorScheme()) { Root() }
@@ -153,7 +159,7 @@ fun HoloBackground(clock: State<Float>) {
 }
 
 // ---------------------------------------------------------------- آیکن‌های نئونی
-enum class IconKind { USER, GEAR, POWER, BELL, CHAT, MSG, MIC, PREV, NEXT, PLAY, PAUSE, DOWNLOAD }
+enum class IconKind { USER, GEAR, POWER, BELL, CHAT, MSG, MIC, PREV, NEXT, PLAY, PAUSE, DOWNLOAD, HELP }
 
 @Composable
 fun HoloIcon(kind: IconKind, tint: Color, dp: Dp) {
@@ -203,6 +209,12 @@ fun HoloIcon(kind: IconKind, tint: Color, dp: Dp) {
                 drawLine(tint, Offset(w * 0.62f, h * 0.68f), Offset(w * 0.72f, h * 0.88f), sw, StrokeCap.Round)
                 drawLine(tint, Offset(w * 0.72f, h * 0.88f), Offset(w * 0.46f, h * 0.68f), sw, StrokeCap.Round)
                 for (i in 0..2) drawCircle(tint, w * 0.05f, Offset(w * (0.32f + 0.18f * i), h * 0.41f))
+            }
+            IconKind.HELP -> {
+                drawCircle(tint, w * 0.42f, Offset(w / 2f, h / 2f), style = st)
+                drawArc(tint, 200f, 250f, false, Offset(w * 0.36f, h * 0.27f), Size(w * 0.28f, h * 0.27f), style = st)
+                drawLine(tint, Offset(w * 0.5f, h * 0.54f), Offset(w * 0.5f, h * 0.6f), sw, StrokeCap.Round)
+                drawCircle(tint, w * 0.045f, Offset(w * 0.5f, h * 0.73f))
             }
             IconKind.PREV -> {
                 drawLine(tint, Offset(w * 0.2f, h * 0.25f), Offset(w * 0.2f, h * 0.75f), sw * 1.3f, StrokeCap.Round)
@@ -577,7 +589,7 @@ fun RoundIcon(kind: IconKind, size: Dp, tint: Color, glow: Boolean, onClick: () 
 }
 
 @Composable
-fun PlayerBar(playing: Boolean, loading: Boolean, onPrev: () -> Unit, onToggle: () -> Unit, onNext: () -> Unit, onDownload: () -> Unit) {
+fun PlayerBar(playing: Boolean, loading: Boolean, canDownload: Boolean, onPrev: () -> Unit, onToggle: () -> Unit, onNext: () -> Unit, onDownload: () -> Unit) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         val shape = RoundedCornerShape(40.dp)
         Row(
@@ -590,15 +602,17 @@ fun PlayerBar(playing: Boolean, loading: Boolean, onPrev: () -> Unit, onToggle: 
             RoundIcon(IconKind.PREV, 56.dp, Cyan, false, onPrev)
             RoundIcon(if (playing) IconKind.PAUSE else IconKind.PLAY, 72.dp, Color(0xFFEAFBFF), true, onToggle, loading)
             RoundIcon(IconKind.NEXT, 56.dp, Cyan, false, onNext)
-            Box(Modifier.width(1.5.dp).height(52.dp).background(Cyan.copy(alpha = 0.6f)))
-            RoundIcon(IconKind.DOWNLOAD, 52.dp, Cyan, false, onDownload)
+            if (canDownload) {
+                Box(Modifier.width(1.5.dp).height(52.dp).background(Cyan.copy(alpha = 0.6f)))
+                RoundIcon(IconKind.DOWNLOAD, 52.dp, Cyan, false, onDownload)
+            }
         }
     }
 }
 
 // ---------------------------------------------------------------- صفحه اصلی
 @Composable
-fun HomeScreen(clock: State<Float>, onChat: () -> Unit, onSettings: () -> Unit, onReminders: () -> Unit) {
+fun HomeScreen(clock: State<Float>, onChat: () -> Unit, onSettings: () -> Unit, onReminders: () -> Unit, onGuide: () -> Unit) {
     val ctx = LocalContext.current
     val status by JarvisState.status.collectAsState()
     val log by JarvisState.log.collectAsState()
@@ -642,7 +656,7 @@ fun HomeScreen(clock: State<Float>, onChat: () -> Unit, onSettings: () -> Unit, 
             JarvisState.status.value = Status.OFF
         } else if (!micOk()) {
             pendingStart = true
-            perm.launch(PERMS)
+            perm.launch(PERMS_FIRST)
         } else startSvc()
     }
     fun talk() {
@@ -690,7 +704,7 @@ fun HomeScreen(clock: State<Float>, onChat: () -> Unit, onSettings: () -> Unit, 
         SpeechBubble(bubble, Modifier.fillMaxWidth())
         Spacer(Modifier.height(6.dp))
         Text(
-            (if (musicMode) "موسیقی فعال؛ برای دستور صوتی گوی را لمس کن" else statusText(status)) + (if (voice.isNotEmpty()) "  •  " + voice else ""),
+            (if (musicMode) "موسیقی فعال؛ برای دستور صوتی گوی را لمس کن" else if (status == Status.LISTENING && Cfg.tapMode(ctx)) "برای دستور، میکروفون را لمس کن" else statusText(status)) + (if (voice.isNotEmpty()) "  •  " + voice else ""),
             color = Color(0xFF7FA8C8), fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
         )
         if (ttsOk == false) {
@@ -705,13 +719,13 @@ fun HomeScreen(clock: State<Float>, onChat: () -> Unit, onSettings: () -> Unit, 
         Spacer(Modifier.height(10.dp))
         if (musicMode) {
             PlayerBar(
-                playing = isPlaying, loading = loadingM,
+                playing = isPlaying, loading = loadingM, canDownload = track?.downloadable == true,
                 onPrev = { Music.prev() }, onToggle = { Music.toggle() }, onNext = { Music.next() },
                 onDownload = { hint = Music.download(ctx) }
             )
         } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             GlassTile(Modifier.weight(1f), true, "مکالمه", onChat) { HoloIcon(IconKind.CHAT, Cyan, 30.dp) }
-            GlassTile(Modifier.weight(1f), false, "پیام‌ها", { hint = "بخش پیام‌ها به‌زودی اضافه می‌شود" }) { HoloIcon(IconKind.MSG, Cyan, 30.dp) }
+            GlassTile(Modifier.weight(1f), false, "راهنما", onGuide) { HoloIcon(IconKind.HELP, Cyan, 30.dp) }
             GlassTile(Modifier.weight(1f), false, "یادآوری‌ها", onReminders) { HoloIcon(IconKind.BELL, Cyan, 30.dp) }
             GlassTile(Modifier.weight(1f), on, "", { togglePower() }) {
                 HoloIcon(IconKind.POWER, if (on) Cyan else Color(0xFF7FA8C8), 34.dp)
@@ -764,6 +778,116 @@ fun RemindersScreen() {
             "آلارم‌ها در برنامه ساعت گوشی تنظیم می‌شوند. حذف از اینجا فقط از این فهرست برمی‌دارد.",
             color = Color(0xFF546E7A), fontSize = 11.sp, modifier = Modifier.padding(vertical = 10.dp)
         )
+    }
+}
+
+@Composable
+fun GuideScreen() {
+    var open by remember { mutableStateOf(-1) }
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            Text(
+                "روی هر بخش بزن تا توضیح کامل را ببینی. می‌توانی هم بگویی «آموزش تماس گرفتن» تا دستیار برایت بخواند.",
+                color = Color(0xFF90A4AE), fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp)
+            )
+        }
+        itemsIndexed(Guide.topics) { i, t ->
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF0E1A26))
+                    .clickable { open = if (open == i) -1 else i }.padding(14.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(t.title, color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Text(if (open == i) "▲" else "▼", color = Cyan)
+                }
+                if (open == i) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(t.body, color = Color(0xFFB8D4E8), fontSize = 13.sp)
+                }
+            }
+        }
+        item { Spacer(Modifier.height(20.dp)) }
+    }
+}
+
+@Composable
+fun PermItem(title: String, why: String, ok: Boolean, action: String, onFix: () -> Unit) {
+    Column(Modifier.fillMaxWidth().background(Color(0xFF0E1A26), RoundedCornerShape(14.dp)).padding(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text((if (ok) "✅ " else "⬜ ") + title, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            if (!ok) OutlinedButton(onClick = onFix, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)) { Text(action, fontSize = 11.sp) }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(why, color = Color(0xFFB8D4E8), fontSize = 12.sp)
+    }
+}
+
+@Composable
+fun PermissionsScreen() {
+    val ctx = LocalContext.current
+    var tick by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { delay(1500); tick++ } }
+    val unusedTick = tick
+    val rp = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+    fun has(p: String) = ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+    fun ask(vararg p: String) { rp.launch(arrayOf(*p)) }
+    fun open(i: Intent) { try { ctx.startActivity(i) } catch (e: Exception) { } }
+    val pkg = Uri.parse("package:" + ctx.packageName)
+    val nm = ctx.getSystemService(NotificationManager::class.java)
+    val pm = ctx.getSystemService(PowerManager::class.java)
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            "هیچ مجوزی اجباری نیست. هر مجوز را فقط وقتی لازم داری بده؛ بدون هر کدام فقط همان ویژگی کار نمی‌کند.",
+            color = Color(0xFF90A4AE), fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp)
+        )
+        PermItem("میکروفون", "برای شنیدن کلمه «گوشی» و دستورهای صوتی. صدا فقط روی همین گوشی پردازش می‌شود.",
+            has(Manifest.permission.RECORD_AUDIO), "اجازه") { ask(Manifest.permission.RECORD_AUDIO) }
+        PermItem("اعلان‌ها", "برای نمایش اعلان فعال بودن دستیار (اندروید آن را برای کار در پس‌زمینه لازم می‌داند).",
+            has(Manifest.permission.POST_NOTIFICATIONS), "اجازه") { ask(Manifest.permission.POST_NOTIFICATIONS) }
+        PermItem("مخاطبین", "برای پیدا کردن اسمی که می‌گویی (مثلاً علی) هنگام تماس و پیام. مخاطبین جایی فرستاده نمی‌شوند.",
+            has(Manifest.permission.READ_CONTACTS), "اجازه") { ask(Manifest.permission.READ_CONTACTS) }
+        PermItem("تماس تلفنی", "برای شماره‌گیری وقتی می‌گویی به فلانی زنگ بزن؛ قبل از تماس از تو تأیید می‌گیرم.",
+            has(Manifest.permission.CALL_PHONE), "اجازه") { ask(Manifest.permission.CALL_PHONE) }
+        PermItem("وضعیت تلفن", "برای تشخیص دو سیم کارت و پرسیدن اینکه با کدام تماس یا پیامک بفرستم.",
+            has(Manifest.permission.READ_PHONE_STATE), "اجازه") { ask(Manifest.permission.READ_PHONE_STATE) }
+        PermItem("پیامک", "برای فرستادن پیامک با دستور تو، و برای دریافت کد در بخش ضد سرقت.",
+            has(Manifest.permission.SEND_SMS) && has(Manifest.permission.RECEIVE_SMS), "اجازه") {
+            ask(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS)
+        }
+        PermItem("بلوتوث (خواندن وضعیت)", "برای اینکه بدانم بلوتوث الان روشن است یا خاموش.",
+            if (android.os.Build.VERSION.SDK_INT >= 31) has(Manifest.permission.BLUETOOTH_CONNECT) else true, "اجازه") {
+            ask(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+        PermItem("موقعیت مکانی", "فقط برای بخش ضد سرقت و فقط وقتی خودت آن را فعال کرده‌ای.",
+            has(Manifest.permission.ACCESS_FINE_LOCATION), "اجازه") {
+            ask(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+        PermItem("موقعیت در پس‌زمینه", "تا وقتی گوشی دزدیده شده، موقعیتش با برنامه بسته هم فرستاده شود. گزینه همیشه مجاز را انتخاب کن.",
+            AntiTheft.hasBackgroundLocation(ctx), "اجازه") { ask(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
+        PermItem("نمایش روی برنامه‌ها", "برای باز کردن برنامه‌ها، تماس و موسیقی وقتی دستیار در پس‌زمینه است.",
+            Settings.canDrawOverlays(ctx), "فعال‌سازی") { open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkg)) }
+        PermItem("خواندن صفحه (دسترسی‌پذیری)", "برای خواندن متن صفحه، زدن دکمه ارسال پیام‌رسان‌ها و روشن و خاموش کردن وای‌فای و بلوتوث. فقط با دستور تو استفاده می‌شود.",
+            ScreenReaderService.instance != null, "فعال‌سازی") { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        PermItem("مدیر دستگاه", "فقط برای قفل کردن صفحه در بخش ضد سرقت.",
+            AntiTheft.adminActive(ctx), "فعال‌سازی") {
+            open(Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                .putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, ComponentName(ctx, AdminReceiver::class.java)))
+        }
+        PermItem("مزاحم نشوید", "برای فعال کردن حالت کاملاً بی‌صدا با دستور.",
+            nm.isNotificationPolicyAccessGranted, "فعال‌سازی") { open(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
+        PermItem("زنگ دقیق", "برای ارسال به‌موقع موقعیت در ضد سرقت.",
+            AntiTheft.canExactAlarm(ctx), "فعال‌سازی") { open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg)) }
+        PermItem("بدون محدودیت باتری", "تا اندروید دستیار را در پس‌زمینه نبندد.",
+            pm.isIgnoringBatteryOptimizations(ctx.packageName), "فعال‌سازی") {
+            open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg))
+        }
+        PermItem("شروع خودکار (شیائومی)", "در گوشی‌های شیائومی برای ادامه کار در پس‌زمینه لازم است.", false, "باز کردن") {
+            try {
+                ctx.startActivity(Intent().setComponent(ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")))
+            } catch (e: Exception) { open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)) }
+        }
+        Spacer(Modifier.height(20.dp))
     }
 }
 
@@ -850,6 +974,16 @@ fun AntiTheftScreen() {
                 label = { Text("شماره دریافت موقعیت (مخاطب دوم)", fontSize = 12.sp) }, modifier = Modifier.fillMaxWidth()
             )
             OutlinedButton(onClick = { pick(2) }, enabled = !enabled) { Text("انتخاب از مخاطبین", fontSize = 11.sp) }
+            if (Telephony.simCount(ctx) >= 2) {
+                Spacer(Modifier.height(8.dp))
+                Text("ارسال پیامک موقعیت با", color = Color.White, fontSize = 12.sp)
+                var simSel by remember { mutableStateOf(Cfg.atSim(ctx)) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TabBtn("پیش‌فرض", simSel == 0, Modifier.weight(1f)) { simSel = 0; Cfg.setAtSim(ctx, 0) }
+                    TabBtn("سیم ۱", simSel == 1, Modifier.weight(1f)) { simSel = 1; Cfg.setAtSim(ctx, 1) }
+                    TabBtn("سیم ۲", simSel == 2, Modifier.weight(1f)) { simSel = 2; Cfg.setAtSim(ctx, 2) }
+                }
+            }
         }
         Spacer(Modifier.height(10.dp))
         InfoCard {
@@ -969,46 +1103,67 @@ fun Root() {
         if (gate != GateState.OK) {
             LockScreen(gate) { Gate.check(ctx) }
         } else when (screen) {
-            0 -> HomeScreen(clock, { screen = 1 }, { screen = 2 }, { screen = 3 })
+            0 -> HomeScreen(clock, { screen = 1 }, { screen = 2 }, { screen = 3 }, { screen = 5 })
             1 -> ScreenFrame("مکالمه", { screen = 0 }) { ChatTab() }
             3 -> ScreenFrame("یادآوری‌ها", { screen = 0 }) { RemindersScreen() }
             4 -> ScreenFrame("ضد سرقت", { screen = 2 }) { AntiTheftScreen() }
-            else -> ScreenFrame("تنظیمات", { screen = 0 }) { SettingsTab { screen = 4 } }
+            5 -> ScreenFrame("راهنمای دستیار", { screen = 0 }) { GuideScreen() }
+            6 -> ScreenFrame("مجوزها", { screen = 2 }) { PermissionsScreen() }
+            else -> ScreenFrame("تنظیمات", { screen = 0 }) { SettingsTab({ screen = 4 }, { screen = 6 }) }
         }
     }
 }
 
 @Composable
-fun SettingsTab(onAntiTheft: () -> Unit) {
+fun SettingsTab(onAntiTheft: () -> Unit, onPermissions: () -> Unit) {
     val ctx = LocalContext.current
-    val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
     var female by remember { mutableStateOf(AppPrefs.female(ctx)) }
     val femaleOk by JarvisState.femaleOk.collectAsState()
-    val sample = "سلام، من دستیار گوشی هستم. این صدای من است."
     var eco by remember { mutableStateOf(AppPrefs.eco(ctx)) }
-    var site by remember { mutableStateOf(AppPrefs.site(ctx)) }
     var focus by remember { mutableStateOf(AppPrefs.focus(ctx)) }
+    var aiOnline by remember { mutableStateOf(Cfg.aiOnline(ctx)) }
+    var aiKey by remember { mutableStateOf(Cfg.aiKey(ctx)) }
+    var aiModel by remember { mutableStateOf(Cfg.aiModel(ctx)) }
+    var showWarn by remember { mutableStateOf(false) }
+    var tap by remember { mutableStateOf(Cfg.tapMode(ctx)) }
+    var single by remember { mutableStateOf(Cfg.single(ctx)) }
+    var wifiOnly by remember { mutableStateOf(Cfg.wifiOnly(ctx)) }
+    var limit by remember { mutableStateOf(Cfg.limitMb(ctx).let { if (it > 0) it.toString() else "" }) }
+    val sample = "سلام، من دستیار گوشی هستم. این صدای من است."
+
+    if (showWarn) {
+        AlertDialog(
+            onDismissRequest = { showWarn = false },
+            title = { Text("هوش آنلاین") },
+            text = {
+                Text(
+                    "با فعال کردن این گزینه، متن حرف‌هایت (فقط وقتی سؤال می‌پرسی) برای سرور شرکت Anthropic فرستاده می‌شود. " +
+                        "کلید API را خودت از حساب خودت می‌گیری و رمزنگاری‌شده فقط روی همین گوشی می‌ماند. " +
+                        "ممکن است دسترسی به این سرویس در برخی کشورها ممکن نباشد. ادامه می‌دهی؟"
+                )
+            },
+            confirmButton = { TextButton(onClick = { aiOnline = true; Cfg.setAiOnline(ctx, true); showWarn = false }) { Text("موافقم") } },
+            dismissButton = { TextButton(onClick = { showWarn = false }) { Text("انصراف") } }
+        )
+    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Spacer(Modifier.height(8.dp))
-        Text("تنظیمات", fontSize = 22.sp, color = Color.White)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onAntiTheft, modifier = Modifier.weight(1f)) { Text("🛡 ضد سرقت") }
+            Button(onClick = onPermissions, modifier = Modifier.weight(1f)) { Text("🔐 مجوزها") }
+        }
         Spacer(Modifier.height(12.dp))
-        Button(onClick = onAntiTheft, modifier = Modifier.fillMaxWidth()) { Text("🛡 ضد سرقت") }
-        Spacer(Modifier.height(16.dp))
 
-        Column(Modifier.fillMaxWidth().background(Color(0xFF0E1A26), RoundedCornerShape(14.dp)).padding(12.dp)) {
+        InfoCard {
             Text("صدای دستیار", color = Color.White, fontSize = 15.sp)
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TabBtn("صدای مرد", !female, Modifier.weight(1f)) {
-                    female = false; AppPrefs.setFemale(ctx, false); JarvisState.sayRequest = sample
-                }
-                TabBtn("صدای زن", female, Modifier.weight(1f)) {
-                    female = true; AppPrefs.setFemale(ctx, true); JarvisState.sayRequest = sample
-                }
+                TabBtn("صدای مرد", !female, Modifier.weight(1f)) { female = false; AppPrefs.setFemale(ctx, false); JarvisState.sayRequest = sample }
+                TabBtn("صدای زن", female, Modifier.weight(1f)) { female = true; AppPrefs.setFemale(ctx, true); JarvisState.sayRequest = sample }
             }
             Spacer(Modifier.height(6.dp))
             Text(
@@ -1017,77 +1172,76 @@ fun SettingsTab(onAntiTheft: () -> Unit) {
                 color = Color(0xFF90A4AE), fontSize = 12.sp
             )
         }
-
         Spacer(Modifier.height(12.dp))
-        Column(Modifier.fillMaxWidth().background(Color(0xFF0E1A26), RoundedCornerShape(14.dp)).padding(12.dp)) {
+
+        InfoCard {
+            Text("هوش دستیار", color = Color.White, fontSize = 15.sp)
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TabBtn("آفلاین (پیش‌فرض)", !aiOnline, Modifier.weight(1f)) { aiOnline = false; Cfg.setAiOnline(ctx, false) }
+                TabBtn("آنلاین (Claude)", aiOnline, Modifier.weight(1f)) { if (!aiOnline) showWarn = true }
+            }
+            Spacer(Modifier.height(6.dp))
+            if (aiOnline) {
+                OutlinedTextField(
+                    value = aiKey, onValueChange = { aiKey = it; Cfg.setAiKey(ctx, it) }, singleLine = true,
+                    label = { Text("کلید API", fontSize = 12.sp) }, visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = aiModel, onValueChange = { aiModel = it; Cfg.setAiModel(ctx, it) }, singleLine = true,
+                    label = { Text("نام مدل", fontSize = 12.sp) }, modifier = Modifier.fillMaxWidth()
+                )
+                Text("جواب سؤال‌ها و دستورهای نامشخص با هوش Claude داده می‌شود.", color = Color(0xFF90A4AE), fontSize = 12.sp)
+            } else {
+                Text("در حالت آفلاین، دستیار دستورها را خودش می‌فهمد و برای سؤال‌ها در اینترنت جستجو می‌کند.", color = Color(0xFF90A4AE), fontSize = 12.sp)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+
+        InfoCard {
+            Text("حالت میکروفون", color = Color.White, fontSize = 15.sp)
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TabBtn("همیشه گوش بده", !tap, Modifier.weight(1f)) { tap = false; Cfg.setTapMode(ctx, false) }
+                TabBtn("فقط با لمس", tap, Modifier.weight(1f)) { tap = true; Cfg.setTapMode(ctx, true) }
+            }
+            Text("در حالت «فقط با لمس» میکروفون بسته است و فقط بعد از لمس گوی یا دکمه میکروفون چند ثانیه باز می‌شود.", color = Color(0xFF90A4AE), fontSize = 12.sp)
+            Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("حالت کم‌مصرف (تشخیص هوشمند «گوشی»)", color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Text("هر بار «گوشی» فقط یک دستور", color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Switch(checked = single, onCheckedChange = { single = it; Cfg.setSingle(ctx, it) })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("حالت کم‌مصرف (تشخیص سبک «گوشی»)", color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
                 Switch(checked = eco, onCheckedChange = { eco = it; AppPrefs.setEco(ctx, it) })
             }
-            Spacer(Modifier.height(4.dp))
-            Text("باتری کمتر مصرف می‌شود و کمتر اشتباه بیدار می‌شود. برای اعمال، دستیار را خاموش و دوباره روشن کن.",
-                color = Color(0xFF90A4AE), fontSize = 12.sp)
-        }
-
-        Spacer(Modifier.height(12.dp))
-        Column(Modifier.fillMaxWidth().background(Color(0xFF0E1A26), RoundedCornerShape(14.dp)).padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("تمرکز روی صدای نزدیک (حذف صدای اطراف)", color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Text("تمرکز روی صدای نزدیک", color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
                 Switch(checked = focus, onCheckedChange = { focus = it; AppPrefs.setFocus(ctx, it) })
             }
-            Spacer(Modifier.height(4.dp))
-            Text("فقط صدایی که بلندتر و نزدیک‌تر از محیط است پذیرفته می‌شود. برای اعمال، دستیار را خاموش و روشن کن.",
-                color = Color(0xFF90A4AE), fontSize = 12.sp)
+            Text("برای اعمال این تنظیم‌ها، دستیار را خاموش و دوباره روشن کن.", color = Color(0xFF90A4AE), fontSize = 12.sp)
         }
-
         Spacer(Modifier.height(12.dp))
-        Column(Modifier.fillMaxWidth().background(Color(0xFF0E1A26), RoundedCornerShape(14.dp)).padding(12.dp)) {
-            Text("سایت موسیقی (اختیاری)", color = Color.White, fontSize = 14.sp)
-            Spacer(Modifier.height(6.dp))
-            OutlinedTextField(
-                value = site, onValueChange = { site = it; AppPrefs.setSite(ctx, it.trim()) }, singleLine = true,
-                label = { Text("آدرس جستجو با {q}", fontSize = 12.sp) },
-                placeholder = { Text("https://example.ir/?s={q}") }, modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(4.dp))
-            Text("اگر خالی باشد چند سایت پیش‌فرض امتحان می‌شود. آدرس باید https باشد.", color = Color(0xFF90A4AE), fontSize = 12.sp)
-        }
 
-        Spacer(Modifier.height(16.dp))
-        Text("دسترسی‌ها و تنظیمات لازم (یک بار)", color = Color(0xFF78909C), fontSize = 12.sp)
-        Spacer(Modifier.height(6.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SmallBtn("خواندن صفحه") { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-            SmallBtn("باتری") {
-                val pm = ctx.getSystemService(PowerManager::class.java)
-                if (!pm.isIgnoringBatteryOptimizations(ctx.packageName))
-                    ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")))
+        InfoCard {
+            Text("مصرف اینترنت", color = Color.White, fontSize = 15.sp)
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("فقط با وای‌فای", color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Switch(checked = wifiOnly, onCheckedChange = { wifiOnly = it; Cfg.setWifiOnly(ctx, it) })
             }
-            SmallBtn("نمایش روی برنامه‌ها") {
-                ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))
-            }
-            SmallBtn("شروع خودکار") {
-                try {
-                    ctx.startActivity(Intent().setComponent(ComponentName("com.miui.securitycenter",
-                        "com.miui.permcenter.autostart.AutoStartManagementActivity")))
-                } catch (e: Exception) { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))) }
-            }
+            OutlinedTextField(
+                value = limit, onValueChange = { v -> limit = v.filter { it.isDigit() }.take(5); Cfg.setLimitMb(ctx, limit.toIntOrNull() ?: 0) },
+                singleLine = true, label = { Text("سقف مصرف روزانه (مگابایت، خالی = نامحدود)", fontSize = 12.sp) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text(
+                "مصرف امروز: " + (DataUsage.usedBytes(ctx) / 1_000_000) + " مگابایت (پخش آنلاین موسیقی شمرده نمی‌شود)",
+                color = Color(0xFF90A4AE), fontSize = 12.sp
+            )
         }
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SmallBtn("اجازه محدودشده (اگر خواندن صفحه خاکستری بود)") {
-                ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
-            }
-            SmallBtn("اجازه مخاطبین، تماس و پیامک") { perm.launch(PERMS) }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SmallBtn("دسترسی مزاحم نشوید (حالت بی‌صدا)") {
-                ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-            }
-        }
-        Spacer(Modifier.height(16.dp))
-        Text("دستیار گوشی", color = Color(0xFF546E7A), fontSize = 12.sp)
         Spacer(Modifier.height(24.dp))
     }
 }

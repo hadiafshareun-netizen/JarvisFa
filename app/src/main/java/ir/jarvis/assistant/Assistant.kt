@@ -90,6 +90,10 @@ object Assistant {
         val toks = tokens(c)
         return when {
             has("الارم", "هشدار", "بیدارم کن") && has("بزار", "بذار", "تنظیم", "بزن", "بزنید", "درست کن", "بگذار", "بیدارم کن") -> startAlarm(c)
+            has("اموزش", "راهنما") -> {
+                val t = Guide.find(c)
+                Reply(if (t != null) t.body else "آموزش کدام بخش؟ " + Guide.titlesSpeech())
+            }
             toks.size >= 2 && toks[0] in set("برنامه", "اپ", "اپلیکیشن") -> Reply(Apps.open(ctx, toks.drop(1).joinToString("")))
             toks.size >= 3 && toks[0] == Fa.norm("نرم") && toks[1] == Fa.norm("افزار") -> Reply(Apps.open(ctx, toks.drop(2).joinToString("")))
             has("وای فای", "وایفای", "wifi") && has("خاموش") -> Reply(DeviceControl.set(ctx, DeviceControl.Toggle.WIFI, false))
@@ -149,7 +153,7 @@ object Assistant {
             has("ممنون", "مرسی", "دستت درد نکنه") -> Reply("خواهش می‌کنم")
             isQuestion(c) -> webReply(ctx, searchQuery(c))
             toks.size >= 3 -> {
-                if (LocalLlmLoader.get(ctx) != null) webReply(ctx, searchQuery(c))
+                if (LocalLlmLoader.get(ctx) != null || Cfg.aiReady(ctx)) webReply(ctx, searchQuery(c))
                 else { pending = searchQuery(c); step = Step.SEARCH; Reply("دستور را متوجه نشدم. می‌خواهی در اینترنت جستجو کنم؟", true) }
             }
             else -> Reply("متوجه نشدم، دوباره بگو")
@@ -201,19 +205,23 @@ object Assistant {
     }
 
     private fun webReply(ctx: Context, q: String): Reply {
+        if (Cfg.aiReady(ctx) && Net.online(ctx)) {
+            val online = OnlineAi.ask(ctx, history.toList(), q)
+            if (!online.isNullOrBlank()) { remember(q, online); return speakLong(online) }
+        }
         val ai = LocalLlmLoader.get(ctx)
         if (ai != null) {
             val a = try { ai.chat(history.toList(), q) } catch (e: Throwable) { null }
             if (!a.isNullOrBlank()) { remember(q, a); return speakLong(a) }
         }
-        if (!Net.online(ctx)) return Reply("اینترنت وصل نیست")
+        blocked(ctx)?.let { return it }
         val a = Web.answer(q)
         remember(q, a)
         return speakLong(a)
     }
 
     private fun newsReply(ctx: Context, c: String): Reply {
-        if (!Net.online(ctx)) return Reply("اینترنت وصل نیست")
+        blocked(ctx)?.let { return it }
         val topic = tokens(c).filter { it !in set("اخبار", "خبر", "خبرها", "رو", "را", "برام", "بخون", "بخوان", "امروز", "بگو", "لطفا", "من", "برای", "درباره", "از", "مهم", "مهمترین", "روز") }
             .joinToString(" ")
         var n = Web.news(topic)
@@ -225,11 +233,16 @@ object Assistant {
         return Reply(n)
     }
 
+    private fun blocked(ctx: Context): Reply? =
+        if (!Net.online(ctx)) Reply("اینترنت وصل نیست")
+        else if (!DataUsage.allowed(ctx)) Reply("مصرف اینترنت برنامه به حد تنظیم‌شده رسیده است")
+        else null
+
     private fun sents(s: String): List<String> = s.split(Regex("(?<=[.؟!])\\s+")).filter { it.isNotBlank() }
 
     /** سؤالی که آخرش «اینترنت» گفته شده: جستجو و جواب خلاصه. */
     private fun internetReply(ctx: Context, q: String): Reply {
-        if (!Net.online(ctx)) return Reply("اینترنت وصل نیست")
+        blocked(ctx)?.let { return it }
         val full = Web.answer(q)
         remember(q, full)
         lastAnswer = full; lastRest = emptyList()
@@ -238,7 +251,7 @@ object Assistant {
     }
 
     private fun pricesReply(ctx: Context): Reply {
-        if (!Net.online(ctx)) return Reply("اینترنت وصل نیست")
+        blocked(ctx)?.let { return it }
         val p = try { Prices.summary() } catch (e: Exception) { "" }
         return Reply(if (p.isBlank()) "قیمت‌ها در دسترس نبود. شاید فیلترشکن مشکل دارد" else p)
     }

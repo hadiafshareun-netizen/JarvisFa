@@ -11,7 +11,7 @@ import java.net.URLEncoder
 
 /** جستجو و تحقیق در وب. فقط چند دامنه مجاز و فقط HTTPS؛ خروجی فقط متن است و هیچ دستوری از وب اجرا نمی‌شود. */
 object Web {
-    private val allowed = setOf("fa.wikipedia.org", "html.duckduckgo.com", "feeds.bbci.co.uk", "news.google.com", "rss.dw.com", "call4.tgju.org", "call.tgju.org")
+    private val allowed = setOf("fa.wikipedia.org", "html.duckduckgo.com", "www.isna.ir", "www.mehrnews.com", "snn.ir", "call4.tgju.org", "call.tgju.org")
     private val stop = setOf("که", "این", "برای", "با", "از", "در", "را", "به", "و", "است", "شد", "شده", "می", "های", "ها",
         "یک", "بر", "تا", "هم", "آن", "ان", "یا", "کرد", "خود", "باید", "برخی", "درباره", "گفت", "کشور")
 
@@ -38,6 +38,7 @@ object Web {
                     out.write(buf, 0, n)
                 }
             }
+            DataUsage.add(out.size().toLong())
             return out.toString("UTF-8")
         } finally { c.disconnect() }
     }
@@ -133,20 +134,24 @@ object Web {
         return a.intersect(b).size.toDouble() / a.union(b).size
     }
 
+    /** اخبار فقط از خبرگزاری‌های داخلی (ایسنا، مهر، دانشجو) گرفته می‌شود. */
     fun news(topic: String): String {
-        val feeds = if (topic.isBlank()) listOf(
-            "BBC" to "https://feeds.bbci.co.uk/persian/rss.xml",
-            "DW" to "https://rss.dw.com/xml/rss-per-all",
-            "Google" to "https://news.google.com/rss?hl=fa&gl=IR&ceid=IR:fa"
-        ) else listOf("Google" to "https://news.google.com/rss/search?q=" + enc(topic) + "&hl=fa&gl=IR&ceid=IR:fa",
-            "BBC" to "https://feeds.bbci.co.uk/persian/rss.xml")
+        val feeds = listOf(
+            "ISNA" to "https://www.isna.ir/rss",
+            "Mehr" to "https://www.mehrnews.com/rss",
+            "SNN" to "https://snn.ir/fa/rss/allnews"
+        )
         val all = java.util.Collections.synchronizedList(ArrayList<Item>())
         val threads = feeds.map { (src, url) ->
             Thread { try { all.addAll(parseRss(get(url), src)) } catch (e: Exception) { } }.also { it.start() }
         }
         threads.forEach { it.join(15000) }
-        val items = ArrayList(all)
-        if (items.isEmpty()) return "نتوانستم خبری بگیرم. اینترنت یا فیلترشکن را بررسی کن"
+        var items = ArrayList(all)
+        if (topic.isNotBlank()) {
+            val tt = Fa.norm(topic).split(" ").filter { it.length > 1 }
+            items = ArrayList(items.filter { i -> val h = Fa.norm(i.title + " " + i.desc); tt.all { h.contains(it) } })
+        }
+        if (items.isEmpty()) return if (topic.isBlank()) "نتوانستم خبری بگیرم. اینترنت را بررسی کن" else "خبری درباره $topic پیدا نکردم"
 
         // تحلیل ساده: خبری که چند رسانه مختلف درباره‌اش نوشته‌اند مهم‌تر است
         val tk = items.map { toks(it.title) }

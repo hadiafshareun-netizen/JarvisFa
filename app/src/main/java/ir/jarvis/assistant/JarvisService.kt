@@ -24,11 +24,12 @@ class JarvisService : Service() {
     @Volatile private var busy = false
     @Volatile private var awakeUntil = 0L      // 0 = بیدار نیست، MAX = منتظر پایان صحبت
     @Volatile private var muteUntil = 0L
+    @Volatile private var singleMode = false
     private lateinit var speaker: Speaker
 
     override fun onBind(i: Intent?): IBinder? = null
 
-    override fun onCreate() { super.onCreate(); alive = true }
+    override fun onCreate() { super.onCreate(); alive = true; DataUsage.init(this) }
 
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
         if (i?.action == "STOP") { stopSelf(); return START_NOT_STICKY }
@@ -66,17 +67,19 @@ class JarvisService : Service() {
             JarvisState.status.value = Status.LOADING
             val eco = AppPrefs.eco(this)
             val focus = AppPrefs.focus(this)
+            val tapMode = Cfg.tapMode(this)      // میکروفون فقط با لمس باز می‌شود
+            singleMode = Cfg.single(this)       // هر بار «گوشی» فقط یک دستور
             Alarms.load(this)
             val model = Model(ModelLoader.prepare(this).path)
             val full = Recognizer(model, 16000f)
-            val wakeRec: Recognizer? = if (eco) Recognizer(model, 16000f, "[\"گوشی\", \"[unk]\"]") else null
+            val wakeRec: Recognizer? = if (eco && !tapMode) Recognizer(model, 16000f, "[\"گوشی\", \"[unk]\"]") else null
             val bufSize = maxOf(AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), 8192)
             val ar = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize)
             // حذف نویز و پژواک سخت‌افزاری
             try { if (NoiseSuppressor.isAvailable()) { ns = NoiseSuppressor.create(ar.audioSessionId); ns?.enabled = true } } catch (e: Throwable) { }
             try { if (AcousticEchoCanceler.isAvailable()) { aec = AcousticEchoCanceler.create(ar.audioSessionId); aec?.enabled = true } } catch (e: Throwable) { }
-            ar.startRecording()
+            if (!tapMode) ar.startRecording()
             JarvisState.status.value = Status.LISTENING
             speaker.awaitReady(40_000)
             speaker.speak("دستیار گوشی آماده است")
@@ -86,6 +89,7 @@ class JarvisService : Service() {
             var cmdMode = false
             var cmdStart = 0L
             var skipped = false
+            var micOn = !tapMode
             var amb = 500.0          // میانگین بلندی محیط
             var peakRecent = 0.0     // اوج بلندی در حدود یک ثانیه اخیر
             var utterPeak = 0.0      // اوج بلندی جمله در حال گفتن
@@ -97,8 +101,12 @@ class JarvisService : Service() {
                 JarvisState.status.value.let { st -> Music.duck(st == Status.AWAKE || st == Status.THINKING || st == Status.SPEAKING) }
                 if (JarvisState.wakeRequest) {
                     JarvisState.wakeRequest = false
-                    if (Music.current.value == null) wakeUp()
+                    if (Music.current.value == null) {
+                        if (tapMode && !micOn) { ar.startRecording(); micOn = true; full.reset() }
+                        wakeUp()
+                    }
                 }
+                if (tapMode && !micOn) { Thread.sleep(80); continue }
                 val n = ar.read(buf, 0, buf.size)
                 if (n <= 0) continue
                 val now = System.currentTimeMillis()
@@ -111,6 +119,10 @@ class JarvisService : Service() {
                 if (speaker.speaking || busy || now < muteUntil) { skipped = true; ring.clear(); cmdMode = false; continue }
                 if (skipped) { full.reset(); wakeRec?.reset(); skipped = false; utterPeak = 0.0 }
                 if (awakeUntil in 1 until Long.MAX_VALUE && now > awakeUntil) expire()
+                if (tapMode && micOn && !busy && !speaker.speaking && awakeUntil == 0L && !Assistant.inDialog && now >= muteUntil) {
+                    ar.stop(); micOn = false; full.reset(); JarvisState.status.value = Status.LISTENING
+                    continue
+                }
                 val awake = awakeUntil != 0L && now <= awakeUntil
 
                 val level = rms(buf, n)
@@ -261,7 +273,11 @@ class JarvisService : Service() {
             return
         }
         awakeUntil = Long.MAX_VALUE
-        speaker.speak(r.say) { openWindow(if (r.listen) 12_000 else 7_000) }
+        speaker.speak(r.say) {
+            if (r.listen) openWindow(12_000)
+            else if (singleMode) { awakeUntil = 0; JarvisState.status.value = Status.LISTENING }
+            else openWindow(7_000)
+        }
     }
 
     override fun onDestroy() {
