@@ -55,10 +55,10 @@ class Speaker(ctx: Context) {
         }
     }
 
-    private fun enginePkg(c: Context): String? = try {
-        c.packageManager.getInstalledPackages(0).map { it.packageName }
-            .firstOrNull { it.startsWith("com.k2fsa.sherpa.onnx.tts") || it == "org.woheller69.ttsengine" }
-    } catch (e: Exception) { null }
+    private fun enginePkg(c: Context): String? =
+        listOf("org.woheller69.ttsengine", "com.k2fsa.sherpa.onnx.tts.engine").firstOrNull { p ->
+            try { c.packageManager.getPackageInfo(p, 0); true } catch (e: Exception) { false }
+        }
 
     private val tts: TextToSpeech = enginePkg(ctx).let { pkg ->
         if (pkg != null) TextToSpeech(ctx, initListener, pkg) else TextToSpeech(ctx, initListener)
@@ -175,6 +175,9 @@ class Speaker(ctx: Context) {
                         off += n
                     }
                     frames += off
+                    val gap = FloatArray(a.sampleRate * 16 / 100)   // مکث کوتاه بین جمله‌ها
+                    val gw = t.write(gap, 0, gap.size, AudioTrack.WRITE_BLOCKING)
+                    if (gw > 0) frames += gw
                 }
                 val t = track
                 if (t != null && gen == onlineGen && rate > 0) {

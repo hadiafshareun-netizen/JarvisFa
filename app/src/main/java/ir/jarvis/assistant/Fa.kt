@@ -53,7 +53,11 @@ object Fa {
 
     /** همه اعداد را به حروف فارسی تبدیل می‌کند تا موتور گفتار درست بخواند. */
     fun speakable(text: String): String {
-        var s = digitsToAscii(text).replace("%", " درصد ")
+        var s = digitsToAscii(text)
+            .replace(Regex("https?://\\S+"), " ")
+            .replace(Regex("[*#_`~|<>\\[\\]{}]"), " ")
+            .replace(Regex("[\\p{So}\\p{Cs}]"), " ")
+            .replace("%", " درصد ")
         s = Regex("(\\d+)\\.(\\d+)").replace(s) { m -> speakNum(m.groupValues[1]) + " ممیز " + speakNum(m.groupValues[2]) }
         s = Regex("\\d+").replace(s) { m -> speakNum(m.value) }
         return s

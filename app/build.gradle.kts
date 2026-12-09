@@ -11,8 +11,8 @@ android {
         minSdk = 29
         targetSdk = 34
         versionCode = (project.findProperty("vc") as String?)?.toIntOrNull() ?: 4
-        versionName = "4.6"
-        ndk { abiFilters += listOf("arm64-v8a") } // Poco X6 Pro
+        versionName = "4.7"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     signingConfigs {
         create("fixed") {
@@ -24,6 +24,12 @@ android {
     }
     buildTypes {
         getByName("debug") { signingConfig = signingConfigs.getByName("fixed") }
+        getByName("release") {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("fixed")
+        }
     }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

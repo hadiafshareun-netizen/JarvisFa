@@ -25,11 +25,15 @@ jobs:
           cd tmp
           curl -fL -o android.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$V/sherpa-onnx-v$V-android.tar.bz2"
           tar xf android.tar.bz2
-          J=$(find . -name libsherpa-onnx-jni.so -path '*arm64-v8a*' | head -1)
-          test -n "$J"
-          mkdir -p ../app/src/main/jniLibs/arm64-v8a
-          cp "$(dirname "$J")"/*.so ../app/src/main/jniLibs/arm64-v8a/
-          ls -l ../app/src/main/jniLibs/arm64-v8a
+          for abi in arm64-v8a armeabi-v7a; do
+            d=$(find . -type d -name "$abi" | head -1)
+            if [ -n "$d" ]; then
+              mkdir -p ../app/src/main/jniLibs/$abi
+              cp "$d"/*.so ../app/src/main/jniLibs/$abi/
+            fi
+          done
+          test -f ../app/src/main/jniLibs/arm64-v8a/libsherpa-onnx-jni.so
+          ls -l ../app/src/main/jniLibs/*
           mkdir -p ../app/src/main/java/com/k2fsa/sherpa/onnx
           curl -fL -o ../app/src/main/java/com/k2fsa/sherpa/onnx/Tts.kt "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v$V/sherpa-onnx/kotlin-api/Tts.kt"
           curl -fL -o voice.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fa_IR-ganji_adabi-medium.tar.bz2"

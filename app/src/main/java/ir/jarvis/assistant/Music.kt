@@ -47,6 +47,8 @@ object Music {
 
     fun hasTrack(): Boolean = current.value != null
 
+    private fun notifyUpdate() { app?.let { MusicNotifier.update(it, current.value, playing.value) } }
+
     private fun get(url: String): String {
         val u = URL(url)
         require(u.protocol == "https") { "فقط https مجاز است" }
@@ -137,6 +139,7 @@ object Music {
         loading.value = true
         current.value = t
         playing.value = false
+        notifyUpdate()
         thread(name = "music-start") {
             try {
                 val u = t.url
@@ -153,7 +156,7 @@ object Music {
                 m.setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK)
                 m.setDataSource(u)
                 m.setOnPreparedListener {
-                    if (my == gen) { it.start(); playing.value = true; loading.value = false; applyVolume() }
+                    if (my == gen) { it.start(); playing.value = true; loading.value = false; applyVolume(); notifyUpdate() }
                 }
                 m.setOnCompletionListener { if (my == gen) next() }
                 m.setOnErrorListener { _, _, _ ->
@@ -201,12 +204,13 @@ object Music {
         val m = mp ?: return false
         return try {
             if (m.isPlaying) { m.pause(); playing.value = false } else { m.start(); playing.value = true }
+            notifyUpdate()
             true
         } catch (e: Exception) { false }
     }
 
-    fun pause() { try { mp?.pause() } catch (e: Exception) { }; playing.value = false }
-    fun resume() { try { mp?.start(); playing.value = mp != null } catch (e: Exception) { } }
+    fun pause() { try { mp?.pause() } catch (e: Exception) { }; playing.value = false; notifyUpdate() }
+    fun resume() { try { mp?.start(); playing.value = mp != null } catch (e: Exception) { }; notifyUpdate() }
 
     fun next() { if (idx + 1 < queue.size) startIndex(idx + 1) else message.value = "آهنگ بعدی‌ای نیست" }
 
@@ -224,6 +228,7 @@ object Music {
         current.value = null
         playing.value = false
         loading.value = false
+        notifyUpdate()
     }
 
     // ---------- دانلود (فقط برای آهنگ‌هایی که خودشان اجازه دانلود داده‌اند) ----------

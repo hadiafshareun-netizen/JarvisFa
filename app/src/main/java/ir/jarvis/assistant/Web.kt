@@ -165,13 +165,14 @@ object Web {
             if (chosen.size == 5) break
         }
         val ord = listOf("اول", "دوم", "سوم", "چهارم", "پنجم")
-        val sb = StringBuilder(if (topic.isBlank()) "مهم‌ترین خبرهای امروز. " else "خبرهای مرتبط با $topic. ")
+        val sb = StringBuilder(if (topic.isBlank()) "مهم‌ترین خبرهای امروز را برایتان می‌خوانم. " else "خبرهای مرتبط با $topic را برایتان می‌خوانم. ")
         chosen.forEachIndexed { k, i ->
-            sb.append(ord[k]).append(": ").append(items[i].title.trimEnd('.')).append(". ")
+            sb.append("خبر ").append(ord[k]).append("، ").append(items[i].title.trimEnd('.')).append(". ")
         }
         if (items[chosen[0]].score >= 1) {
             sb.append("خبر اول در چند رسانه مختلف تکرار شده و به نظر مهم‌ترین موضوع است.")
         }
+        sb.append(" این بود خلاصه خبرها.")
         return sb.toString()
     }
 }
