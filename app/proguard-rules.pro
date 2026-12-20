@@ -13,3 +13,5 @@
 -keep class * extends android.content.BroadcastReceiver
 -keep class * extends android.accessibilityservice.AccessibilityService
 -keep class * extends android.app.Service
+# رابط پرداخت مایکت (AIDL)
+-keep class com.android.vending.billing.** { *; }

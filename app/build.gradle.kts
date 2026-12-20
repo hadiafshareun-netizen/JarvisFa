@@ -11,7 +11,7 @@ android {
         minSdk = 29
         targetSdk = 34
         versionCode = (project.findProperty("vc") as String?)?.toIntOrNull() ?: 4
-        versionName = "4.7"
+        versionName = "4.8"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     signingConfigs {
@@ -31,7 +31,7 @@ android {
             signingConfig = signingConfigs.getByName("fixed")
         }
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; aidl = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     androidResources { noCompress += listOf("mdl", "fst", "conf", "int", "dubm", "ie", "mat", "stats", "txt", "carpa", "onnx") }

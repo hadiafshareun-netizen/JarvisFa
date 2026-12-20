@@ -143,7 +143,7 @@ object Assistant {
                 if (Music.hasTrack()) Music.resume() else Media.key(ctx, KeyEvent.KEYCODE_MEDIA_PLAY)
                 Reply("ادامه می‌دهم")
             }
-            has("پخش", "اهنگ", "موسیقی", "موزیک") -> Reply(Music.playQuery(ctx, musicQuery(c)))
+            has("پخش", "اهنگ", "موسیقی", "موزیک") -> premiumLocked() ?: Reply(Music.playQuery(ctx, musicQuery(c)))
             has("تاریخ", "چندمه", "چندم") -> Reply(Fa.dateSpeech())
             has("ساعت") && has("چنده", "چند", "چیه", "بگو") -> Reply(Fa.nowSpeech())
             has("چه کارهایی", "چکار می", "کمک", "راهنما") -> Reply(HELP)
@@ -205,6 +205,7 @@ object Assistant {
     }
 
     private fun webReply(ctx: Context, q: String): Reply {
+        premiumLocked()?.let { return it }
         if (Cfg.aiReady(ctx) && Net.online(ctx)) {
             val online = OnlineAi.ask(ctx, history.toList(), q)
             if (!online.isNullOrBlank()) { remember(q, online); return speakLong(online) }
@@ -214,6 +215,7 @@ object Assistant {
             val a = try { ai.chat(history.toList(), q) } catch (e: Throwable) { null }
             if (!a.isNullOrBlank()) { remember(q, a); return speakLong(a) }
         }
+        premiumLocked()?.let { return it }
         blocked(ctx)?.let { return it }
         val a = Web.answer(q)
         remember(q, a)
@@ -221,6 +223,7 @@ object Assistant {
     }
 
     private fun newsReply(ctx: Context, c: String): Reply {
+        premiumLocked()?.let { return it }
         blocked(ctx)?.let { return it }
         val topic = tokens(c).filter { it !in set("اخبار", "خبر", "خبرها", "رو", "را", "برام", "بخون", "بخوان", "امروز", "بگو", "لطفا", "من", "برای", "درباره", "از", "مهم", "مهمترین", "روز") }
             .joinToString(" ")
@@ -233,6 +236,10 @@ object Assistant {
         return Reply(n)
     }
 
+    /** ویژگی‌های اینترنتی (اخبار، قیمت‌ها، پاسخ از اینترنت، موسیقی) مخصوص مشترکین است. */
+    private fun premiumLocked(): Reply? =
+        if (Billing.allowed()) null else Reply("این بخش مخصوص مشترکین است. از بخش پروفایل، اشتراک بخر")
+
     private fun blocked(ctx: Context): Reply? =
         if (!Net.online(ctx)) Reply("اینترنت وصل نیست")
         else if (!DataUsage.allowed(ctx)) Reply("مصرف اینترنت برنامه به حد تنظیم‌شده رسیده است")
@@ -242,6 +249,7 @@ object Assistant {
 
     /** سؤالی که آخرش «اینترنت» گفته شده: جستجو و جواب خلاصه. */
     private fun internetReply(ctx: Context, q: String): Reply {
+        premiumLocked()?.let { return it }
         blocked(ctx)?.let { return it }
         val full = Web.answer(q)
         remember(q, full)
@@ -251,6 +259,7 @@ object Assistant {
     }
 
     private fun pricesReply(ctx: Context): Reply {
+        premiumLocked()?.let { return it }
         blocked(ctx)?.let { return it }
         val p = try { Prices.summary() } catch (e: Exception) { "" }
         return Reply(if (p.isBlank()) "قیمت‌ها در دسترس نبود. شاید فیلترشکن مشکل دارد" else p)

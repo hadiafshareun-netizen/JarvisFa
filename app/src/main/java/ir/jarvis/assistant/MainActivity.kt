@@ -16,6 +16,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -612,7 +613,7 @@ fun PlayerBar(playing: Boolean, loading: Boolean, canDownload: Boolean, onPrev: 
 
 // ---------------------------------------------------------------- صفحه اصلی
 @Composable
-fun HomeScreen(clock: State<Float>, onChat: () -> Unit, onSettings: () -> Unit, onReminders: () -> Unit, onGuide: () -> Unit) {
+fun HomeScreen(clock: State<Float>, onChat: () -> Unit, onSettings: () -> Unit, onReminders: () -> Unit, onGuide: () -> Unit, onProfile: () -> Unit) {
     val ctx = LocalContext.current
     val status by JarvisState.status.collectAsState()
     val log by JarvisState.log.collectAsState()
@@ -698,7 +699,7 @@ fun HomeScreen(clock: State<Float>, onChat: () -> Unit, onSettings: () -> Unit, 
         Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundBtn(IconKind.GEAR, 1f, onSettings)
             Text("دستیار", Modifier.weight(1f), color = Ink, fontSize = 24.sp, textAlign = TextAlign.Center)
-            RoundBtn(IconKind.USER, 1f) { showAbout = true }
+            RoundBtn(IconKind.USER, 1f) { onProfile() }
         }
         Avatar(status, clock, singing, Modifier.weight(1f).fillMaxWidth()) { if (musicMode) Music.stop() else talk() }
         SpeechBubble(bubble, Modifier.fillMaxWidth())
@@ -778,6 +779,76 @@ fun RemindersScreen() {
             "آلارم‌ها در برنامه ساعت گوشی تنظیم می‌شوند. حذف از اینجا فقط از این فهرست برمی‌دارد.",
             color = Color(0xFF546E7A), fontSize = 11.sp, modifier = Modifier.padding(vertical = 10.dp)
         )
+    }
+}
+
+@Composable
+fun PriceBox(title: String, price: String, button: String, enabled: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(Color(0xFF0E1A26), RoundedCornerShape(14.dp)).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 15.sp)
+            Text(price, color = Color(0xFFFFC857), fontSize = 14.sp)
+        }
+        Button(onClick = onClick, enabled = enabled) { Text(button) }
+    }
+}
+
+@Composable
+fun ProfileScreen() {
+    val ctx = LocalContext.current
+    val ready by Billing.ready.collectAsState()
+    val premium by Billing.premium.collectAsState()
+    val prices by Billing.prices.collectAsState()
+    val status by Billing.status.collectAsState()
+    var pendingType by remember { mutableStateOf("subs") }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        Billing.onResult(ctx, res.data, pendingType)
+    }
+    LaunchedEffect(Unit) { Billing.connect(ctx) }
+    fun buy(sku: String, type: String) {
+        pendingType = type
+        Billing.startPurchase(ctx, sku, type) { sender -> launcher.launch(IntentSenderRequest.Builder(sender).build()) }
+    }
+    fun price(sku: String, fallback: String): String = prices[sku] ?: fallback
+    val ver = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
+    val canBuy = ready && Billing.enforced
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        InfoCard {
+            Text("دستیار گوشی", color = Color.White, fontSize = 16.sp)
+            Text("نسخه: " + ver, color = Color(0xFFB8D4E8), fontSize = 13.sp)
+            Spacer(Modifier.height(6.dp))
+            Text("تماس با ما", color = Cyan, fontSize = 14.sp)
+            Text(if (CONTACT.isBlank()) "راه تماس هنوز اضافه نشده است." else CONTACT, color = Color(0xFFB8D4E8), fontSize = 13.sp)
+        }
+        InfoCard {
+            Text("اشتراک", color = Color.White, fontSize = 16.sp)
+            Text(
+                if (!Billing.enforced) "پرداخت هنوز تنظیم نشده است؛ فعلاً همه بخش‌ها باز است."
+                else if (premium) "اشتراک تو فعال است ✅"
+                else "اشتراک فعال نیست",
+                color = Color(0xFFFFC857), fontSize = 13.sp
+            )
+            Text("با اشتراک: اخبار و قیمت‌ها، پاسخ از اینترنت و پخش موسیقی.", color = Color(0xFFB8D4E8), fontSize = 12.sp)
+        }
+        PriceBox("اشتراک یک‌ماهه", price(Billing.SKU_SUB_1M, "۶۰ هزار تومان"), "خرید", canBuy) { buy(Billing.SKU_SUB_1M, "subs") }
+        PriceBox("اشتراک سه‌ماهه", price(Billing.SKU_SUB_3M, "۱۴۰ هزار تومان"), "خرید", canBuy) { buy(Billing.SKU_SUB_3M, "subs") }
+        InfoCard {
+            Text("حمایت از توسعه‌دهندگان این نرم‌افزار", color = Color.White, fontSize = 16.sp)
+            Text("حمایت مالی اختیاری است و ویژگی اضافه‌ای باز نمی‌کند. ممنون که پشتیبان این کار هستی.", color = Color(0xFFB8D4E8), fontSize = 12.sp)
+        }
+        PriceBox("حمایت صدهزارتومانی", price(Billing.SKU_D1, "۱۰۰ هزار تومان"), "حمایت", canBuy) { buy(Billing.SKU_D1, "inapp") }
+        PriceBox("حمایت پانصدهزارتومانی", price(Billing.SKU_D2, "۵۰۰ هزار تومان"), "حمایت", canBuy) { buy(Billing.SKU_D2, "inapp") }
+        PriceBox("حمایت یک‌میلیون‌تومانی", price(Billing.SKU_D3, "یک میلیون تومان"), "حمایت", canBuy) { buy(Billing.SKU_D3, "inapp") }
+        if (status.isNotEmpty()) Text(status, color = Color(0xFFFFC857), fontSize = 13.sp)
+        Text("پرداخت‌ها از طریق برنامه مایکت انجام می‌شود؛ مایکت باید روی گوشی نصب و وارد حساب باشد.", color = Color(0xFF546E7A), fontSize = 11.sp)
+        Spacer(Modifier.height(20.dp))
     }
 }
 
@@ -1098,15 +1169,22 @@ fun Root() {
     val ctx = LocalContext.current
     val gate by Gate.state.collectAsState()
     LaunchedEffect(Unit) { SpeakerHolder.get(ctx); Gate.check(ctx) }
+    LaunchedEffect(gate) {
+        if (gate == GateState.OK) {
+            Billing.connect(ctx)
+            while (true) { delay(30 * 60_000L); Billing.connect(ctx) }
+        }
+    }
     Box(Modifier.fillMaxSize()) {
         HoloBackground(clock)
         if (gate != GateState.OK) {
             LockScreen(gate) { Gate.check(ctx) }
         } else when (screen) {
-            0 -> HomeScreen(clock, { screen = 1 }, { screen = 2 }, { screen = 3 }, { screen = 5 })
+            0 -> HomeScreen(clock, { screen = 1 }, { screen = 2 }, { screen = 3 }, { screen = 5 }, { screen = 7 })
             1 -> ScreenFrame("مکالمه", { screen = 0 }) { ChatTab() }
             3 -> ScreenFrame("یادآوری‌ها", { screen = 0 }) { RemindersScreen() }
             4 -> ScreenFrame("ضد سرقت", { screen = 2 }) { AntiTheftScreen() }
+            7 -> ScreenFrame("پروفایل و حمایت", { screen = 0 }) { ProfileScreen() }
             5 -> ScreenFrame("راهنمای دستیار", { screen = 0 }) { GuideScreen() }
             6 -> ScreenFrame("مجوزها", { screen = 2 }) { PermissionsScreen() }
             else -> ScreenFrame("تنظیمات", { screen = 0 }) { SettingsTab({ screen = 4 }, { screen = 6 }) }
